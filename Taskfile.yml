@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  APP_NAME: "TDrive"
+  APP_NAME: "XepDrive"
   # Kept at build/bin (not v3's default bin/) so release.yml, ci.yml and
   # scripts/package-mpv-darwin.sh don't need every "build/bin" path rewritten.
   BIN_DIR: "build/bin"
@@ -29,7 +29,7 @@ includes:
   android:
     taskfile: ./build/android/Taskfile.yml
     vars:
-      APP_ID: com.jeetraj.tdrive # must match applicationId in build/android/app/build.gradle
+      APP_ID: app.xep.drive # must match applicationId in build/android/app/build.gradle
 
 tasks:
   build:

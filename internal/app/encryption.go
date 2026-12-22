@@ -124,7 +124,7 @@ func (s *EncryptionService) CreateEncryptionPassword(password string, hint strin
 	defer cancel()
 	release, err := s.mount.acquireMountLifecycle(ctx)
 	if err != nil {
-		return operationFailure(fmt.Errorf("eject TDrive before changing the encryption session: %w", err))
+		return operationFailure(fmt.Errorf("eject XepDrive before changing the encryption session: %w", err))
 	}
 	defer release()
 	if err := s.mount.closeMountForEncryptionTransitionLocked(ctx); err != nil {

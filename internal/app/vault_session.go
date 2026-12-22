@@ -39,7 +39,7 @@ func (a *App) clearEncryptionSession() {
 
 func (a *App) closeMountForEncryptionTransitionLocked(ctx context.Context) error {
 	if err := a.closeMountControllerLocked(ctx); err != nil {
-		return fmt.Errorf("eject TDrive before changing the encryption session: %w", err)
+		return fmt.Errorf("eject XepDrive before changing the encryption session: %w", err)
 	}
 	return nil
 }
@@ -50,7 +50,7 @@ func (a *App) lockEncryptionSession() error {
 	defer cancel()
 	release, err := a.acquireMountLifecycle(ctx)
 	if err != nil {
-		return fmt.Errorf("eject TDrive before changing the encryption session: %w", err)
+		return fmt.Errorf("eject XepDrive before changing the encryption session: %w", err)
 	}
 	defer release()
 	return a.lockEncryptionSessionLocked(ctx)
@@ -76,7 +76,7 @@ func (a *App) runWithClosedMountForLogout(action func() error) error {
 	defer cancel()
 	release, err := a.acquireMountLifecycle(ctx)
 	if err != nil {
-		return fmt.Errorf("eject TDrive before changing the encryption session: %w", err)
+		return fmt.Errorf("eject XepDrive before changing the encryption session: %w", err)
 	}
 	defer release()
 	// A channel URL is an account-scoped capability. Revoke it before the
