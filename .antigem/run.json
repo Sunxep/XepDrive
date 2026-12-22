@@ -1,0 +1,10 @@
+{
+  "version": "1.0",
+  "configurations": [
+    { "name": "Build release APK", "type": "terminal", "command": "adev 'cd /data/data/ai.antigem/files/home/XepDrive && wails3 task android:package ARCH=arm64'" },
+    { "name": "Build, install & open", "type": "terminal", "command": "adev 'cd /data/data/ai.antigem/files/home/XepDrive && wails3 task android:package ARCH=arm64' && adb install -r build/bin/XepDrive.apk && adb shell monkey -p app.xep.drive -c android.intent.category.LAUNCHER 1 >/dev/null" },
+    { "name": "Install & open", "type": "terminal", "command": "adb install -r build/bin/XepDrive.apk && adb shell monkey -p app.xep.drive -c android.intent.category.LAUNCHER 1 >/dev/null" },
+    { "name": "Install with Android's installer", "type": "terminal", "command": "termux-open build/bin/XepDrive.apk" },
+    { "name": "App log (logcat)", "type": "terminal", "command": "adb logcat --pid=$(adb shell pidof -s app.xep.drive)" }
+  ]
+}

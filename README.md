@@ -2,6 +2,10 @@
   <img src="assets/tdrive-banner-loop-main.gif" alt="TDrive: your Telegram-powered drive" width="100%">
 </p>
 
+> **XepDrive** is a personal Android rebuild of TDrive (branch `xepdrive`): same Go
+> backend, React 19 + Liquid Glass frontend, application ID `app.xep.drive`.
+> Upstream remains at [jeetrex17/TDrive](https://github.com/jeetrex17/TDrive).
+
 <h1 align="center">TDrive</h1>
 
 <p align="center">
