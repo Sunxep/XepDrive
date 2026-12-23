@@ -65,6 +65,14 @@ export function CreatePersonalDrive(): $CancellablePromise<void> {
 }
 
 /**
+ * CreatePersonalDriveNamed creates the personal Telegram channel with the
+ * requested title, registers it locally and activates it.
+ */
+export function CreatePersonalDriveNamed(title: string): $CancellablePromise<void> {
+    return $Call.ByID(2461766331, title);
+}
+
+/**
  * CreateSharedDrive creates a Telegram megagroup, exports an invite link,
  * inserts the channel row, and switches the active drive to it.
  * 
@@ -220,6 +228,21 @@ export function RejectJoinRequest(channelID: number, userID: number): $Cancellab
  */
 export function RemovePendingJoin(inviteHash: string): $CancellablePromise<void> {
     return $Call.ByID(4211177777, inviteHash);
+}
+
+/**
+ * RemoveSharedDrive forgets a shared drive locally without leaving or deleting
+ * the Telegram channel.
+ */
+export function RemoveSharedDrive(channelID: number): $CancellablePromise<void> {
+    return $Call.ByID(2101762165, channelID);
+}
+
+/**
+ * RenameDrive renames a drive on Telegram and returns the updated row.
+ */
+export function RenameDrive(channelID: number, title: string): $CancellablePromise<$models.ChannelInfo> {
+    return $Call.ByID(3241267088, channelID, title);
 }
 
 export function ResolvePublicChannelSource(input: string): $CancellablePromise<channelsource$0.SourceInfo> {

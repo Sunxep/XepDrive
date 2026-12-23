@@ -423,3 +423,126 @@ func TestManagedMsgIDsCoversDeletedFilesAndEveryContentMessage(t *testing.T) {
 		t.Fatalf("managed ids = %v, want %v", ids, want)
 	}
 }
+
+func TestStorageBreakdownSummaryReportsLiveDriveTotals(t *testing.T) {
+	db := newTestDB(t)
+	mustOp(t, db, 1, Op{Type: OpMkdir, Obj: "d:docs", Parent: RootParent, Name: "Docs"})
+	mustOp(t, db, 101, Op{Type: OpFileUpload, Parent: "d:docs", Name: "Report.pdf", FileSize: 300, FileUploadTime: 10})
+	mustOp(t, db, 102, Op{Type: OpFileUpload, Parent: RootParent, Name: "photo.jpg", FileSize: 100, FileUploadTime: 11})
+	mustOp(t, db, 103, Op{Type: OpFileUpload, Parent: RootParent, Name: "bundle.zip", FileSize: 600, FileUploadTime: 12})
+	mustOp(t, db, 200, Op{Type: OpFileUpload, Parent: RootParent, Name: "trashme.txt", FileSize: 12, FileUploadTime: 13})
+	projectTrashOp(t, db, 201, Op{
+		Type: OpTrashTree, ProtocolVersion: 1, OpID: "trash-trashme",
+		Obj: "f:200", ExpectedRevision: 1, DeletedAt: 1000, PurgeAfter: 2000,
+	})
+
+	for i := 1; i <= 12; i++ {
+		encrypted := 0
+		if i == 12 {
+			encrypted = 1
+		}
+		if _, err := db.Exec(`
+			INSERT INTO files (
+				channel_id, msg_id, name, size, parent_id, upload_time,
+				uploader_user_id, tombstoned, encrypted, revision
+			) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 1)
+		`, testChan, int64(300+i), "large-"+strconv.Itoa(i)+".bin", int64(i), RootParent, int64(50+i), encrypted); err != nil {
+			t.Fatalf("seed large file %d: %v", i, err)
+		}
+	}
+	if _, err := db.Exec(`
+		INSERT INTO files (
+			channel_id, msg_id, name, size, parent_id, upload_time,
+			uploader_user_id, tombstoned, encrypted, revision
+		) VALUES (?, 400, 'deleted.bin', 9999, ?, 99, 0, 1, 0, 1)
+	`, testChan, RootParent); err != nil {
+		t.Fatalf("seed tombstoned file: %v", err)
+	}
+
+	const sharedID int64 = 2002
+	if err := InsertChannel(db, Channel{
+		ChannelID: sharedID, AccessHash: 7, Title: "Friends", Kind: KindShared,
+		JoinedAt: 50, PersonalBackfillDone: true,
+	}); err != nil {
+		t.Fatalf("seed shared channel: %v", err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO files (
+			channel_id, msg_id, name, size, parent_id, upload_time,
+			uploader_user_id, tombstoned, encrypted, revision
+		) VALUES (?, 1, 'shared.txt', 42, ?, 60, 0, 0, 0, 1)
+	`, sharedID, RootParent); err != nil {
+		t.Fatalf("seed shared file: %v", err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO folders (channel_id, id, name, parent_id, tombstoned, revision)
+		VALUES (?, 'd:shared', 'Shared', ?, 0, 1)
+	`, sharedID, RootParent); err != nil {
+		t.Fatalf("seed shared folder: %v", err)
+	}
+
+	got, err := StorageBreakdownSummary(db, testChan)
+	if err != nil {
+		t.Fatalf("StorageBreakdownSummary: %v", err)
+	}
+	if got.ChannelID != testChan || got.UsedBytes != 1078 || got.FileCount != 15 || got.FolderCount != 1 {
+		t.Fatalf("totals = channel:%d used:%d files:%d folders:%d; want %d/1078/15/1",
+			got.ChannelID, got.UsedBytes, got.FileCount, got.FolderCount, testChan)
+	}
+	if got.TrashCount != 1 || got.TrashBytes != 12 {
+		t.Fatalf("trash count/bytes = %d/%d, want 1/12", got.TrashCount, got.TrashBytes)
+	}
+	if len(got.ByType) != 4 {
+		t.Fatalf("by_type = %+v, want 4 categories", got.ByType)
+	}
+	wantKinds := []string{"archives", "documents", "images", "other"}
+	for i, kind := range wantKinds {
+		if got.ByType[i].Kind != kind {
+			t.Fatalf("by_type[%d] = %+v, want kind %s", i, got.ByType[i], kind)
+		}
+	}
+	if got.ByType[0].Bytes != 600 || got.ByType[1].Bytes != 300 || got.ByType[2].Bytes != 100 || got.ByType[3].Bytes != 78 {
+		t.Fatalf("by_type bytes = %+v", got.ByType)
+	}
+	if len(got.LargeFiles) != 10 {
+		t.Fatalf("large files = %d, want 10", len(got.LargeFiles))
+	}
+	if got.LargeFiles[0].Name != "bundle.zip" || got.LargeFiles[1].Name != "Report.pdf" || got.LargeFiles[2].Name != "photo.jpg" {
+		t.Fatalf("large files order = %+v", got.LargeFiles)
+	}
+	for i := 1; i < len(got.LargeFiles); i++ {
+		if got.LargeFiles[i-1].Size < got.LargeFiles[i].Size {
+			t.Fatalf("large files not sorted descending: %+v", got.LargeFiles)
+		}
+	}
+	encryptedSeen := false
+	for _, f := range got.LargeFiles {
+		if f.MsgID == 312 && f.Encrypted {
+			encryptedSeen = true
+		}
+	}
+	if !encryptedSeen {
+		t.Fatalf("encrypted metadata missing from large files: %+v", got.LargeFiles)
+	}
+	if len(got.Drives) != 2 {
+		t.Fatalf("drives = %+v, want 2", got.Drives)
+	}
+	if got.Drives[0].ChannelID != testChan || got.Drives[0].Bytes != 1078 || got.Drives[0].Files != 15 {
+		t.Fatalf("personal drive stat = %+v", got.Drives[0])
+	}
+	if got.Drives[1].ChannelID != sharedID || got.Drives[1].Title != "Friends" || got.Drives[1].Bytes != 42 ||
+		got.Drives[1].Files != 1 || got.Drives[1].Folders != 1 {
+		t.Fatalf("shared drive stat = %+v", got.Drives[1])
+	}
+
+	if _, err := db.Exec(`DROP TABLE trash_entries`); err != nil {
+		t.Fatalf("drop trash table: %v", err)
+	}
+	got, err = StorageBreakdownSummary(db, testChan)
+	if err != nil {
+		t.Fatalf("summary without trash table: %v", err)
+	}
+	if got.TrashCount != 0 || got.TrashBytes != 0 {
+		t.Fatalf("trash without table = %d/%d, want 0/0", got.TrashCount, got.TrashBytes)
+	}
+}

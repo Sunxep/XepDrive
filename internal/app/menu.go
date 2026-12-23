@@ -6,7 +6,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-const repoURL = "https://github.com/" + updateRepo
+const repoURL = "https://github.com/Sunxep/XepDrive"
 
 // buildAppMenu returns the native menu bar. Only macOS gets one: the system
 // menu bar always exists there, so "Check for Updates…" has a conventional
@@ -33,7 +33,7 @@ func buildAppMenu(app *App, wailsApp *application.App) *application.Menu {
 		app.updates.requestPanel()
 	})
 	help.AddSeparator()
-	help.Add("TDrive on GitHub").OnClick(func(*application.Context) {
+	help.Add("XepDrive on GitHub").OnClick(func(*application.Context) {
 		if app.wails != nil {
 			_ = app.wails.Browser.OpenURL(repoURL)
 		}

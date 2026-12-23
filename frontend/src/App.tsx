@@ -1,8 +1,13 @@
 import { useEffect, type ReactNode } from "react";
-import { GlassButton } from "@/components/liquid-glass";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { WifiOff01Icon } from "@hugeicons/core-free-icons";
 import { GlassToaster } from "@/components/liquid-glass/glass-toast";
 import BottomNavigation from "@/components/BottomNavigation";
-import { appBack, connectAppEvents, initialize } from "@/state/flow";
+import {
+  applyPreferencesToDocument,
+  watchSystemTheme,
+} from "@/lib/preferences";
+import { appBack, connectAppEvents, initialize, setOnline } from "@/state/flow";
 import { useApp, type Tab } from "@/state/store";
 import AccountPage from "@/screens/AccountPage";
 import AuthScreens from "@/screens/AuthScreens";
@@ -11,6 +16,7 @@ import HomePage from "@/screens/HomePage";
 import SetupScreen from "@/screens/SetupScreen";
 import SplashScreen from "@/screens/SplashScreen";
 import TransfersPage from "@/screens/TransfersPage";
+import { GlassButton } from "@/components/liquid-glass";
 
 declare global {
   interface Window {
@@ -21,8 +27,8 @@ declare global {
 function FatalScreen({ message }: { message: string }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
-      <h1 className="text-xl font-semibold">XepDrive could not start</h1>
-      <p className="max-w-sm text-sm text-white/60">{message}</p>
+      <h1 className="x-heading text-xl">XepDrive could not start</h1>
+      <p className="x-muted max-w-sm text-sm">{message}</p>
       <GlassButton size="lg" onClick={() => void initialize()}>
         Retry
       </GlassButton>
@@ -60,14 +66,35 @@ export default function App() {
     void initialize();
     // MainActivity.java asks the page whether back was handled in-app.
     window.__tdriveHandleBack = appBack;
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     return () => {
       delete window.__tdriveHandleBack;
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       disconnect();
     };
   }, []);
 
+  useEffect(() => {
+    applyPreferencesToDocument(app.prefs);
+  }, [app.prefs]);
+
+  useEffect(() => {
+    if (app.prefs.theme !== "system") return;
+    return watchSystemTheme(() => applyPreferencesToDocument(app.prefs));
+  }, [app.prefs]);
+
   return (
-    <div className="h-full overflow-hidden">
+    <div className="app-shell h-full overflow-hidden">
+      {!app.online && (
+        <div className="x-offline-banner x-glass-surface" role="status">
+          <HugeiconsIcon icon={WifiOff01Icon} className="size-4" />
+          <span>You're offline. XepDrive will show errors until the connection returns.</span>
+        </div>
+      )}
       {app.view === "splash" && <SplashScreen />}
       {app.view === "setup" && <SetupScreen />}
       {app.view === "auth" && <AuthScreens />}

@@ -12,14 +12,23 @@ export default function SetupScreen() {
   const [error, setError] = useState("");
 
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 p-6">
-      <h1 className="text-2xl font-semibold">Set up XepDrive</h1>
-      <p className="max-w-sm text-center text-sm text-white/60">
+    <div
+      className="x-scroll flex h-full flex-col items-center justify-center gap-4 overflow-y-auto p-6"
+      style={{
+        paddingTop: "max(1.5rem, env(safe-area-inset-top))",
+        paddingBottom: "max(1.5rem, env(safe-area-inset-bottom))",
+      }}
+    >
+      <span className="x-panel-strong flex size-14 items-center justify-center rounded-2xl text-lg font-semibold text-[var(--x-text)]">
+        X
+      </span>
+      <h1 className="x-heading text-2xl font-semibold">Set up XepDrive</h1>
+      <p className="max-w-sm text-center text-sm leading-relaxed text-[var(--x-muted)]">
         XepDrive keeps your files in a private Telegram channel. Create an application at
         my.telegram.org/apps and paste its credentials below. They stay on this device.
       </p>
 
-      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-white/70">
+      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-[var(--x-muted)]">
         API ID
         <GlassInput
           value={apiId}
@@ -30,7 +39,7 @@ export default function SetupScreen() {
           clearLabel="Clear API ID"
         />
       </label>
-      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-white/70">
+      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-[var(--x-muted)]">
         API hash
         <GlassInput
           value={apiHash}
@@ -42,14 +51,14 @@ export default function SetupScreen() {
       </label>
 
       {error && (
-        <p role="alert" className="max-w-sm text-center text-sm text-red-300">
+        <p role="alert" className="x-alert-error max-w-sm px-3 py-2 text-center text-sm">
           {error}
         </p>
       )}
 
       <GlassActionButton
         material="tinted"
-        className="bg-teal-600 text-white"
+        className="bg-[var(--x-accent)] text-[var(--x-accent-ink)]"
         size="lg"
         pendingLabel="Saving"
         successLabel="Saved"

@@ -371,3 +371,94 @@ func TestJoinPopulatedSharedDriveUsesIncrementalAndPreservesStateOnFailure(t *te
 		})
 	}
 }
+
+func TestRenameDriveUpdatesTelegramAndProjection(t *testing.T) {
+	svc, tg, _, _ := newService(t)
+	peer := tgclient.InputPeer{ChannelID: 77777, AccessHash: 88888}
+	tg.SeedOwnedBroadcastChannels(tgclient.OwnedBroadcastChannel{
+		ID: peer.ChannelID, AccessHash: peer.AccessHash, Title: "Before",
+	})
+	if err := projection.InsertChannel(svc.DB, projection.Channel{
+		ChannelID: peer.ChannelID, AccessHash: peer.AccessHash, Title: "Before",
+		Kind: projection.KindShared, PersonalBackfillDone: true,
+	}); err != nil {
+		t.Fatalf("seed channel: %v", err)
+	}
+
+	got, err := svc.RenameDrive(context.Background(), peer.ChannelID, "  After  ")
+	if err != nil {
+		t.Fatalf("RenameDrive: %v", err)
+	}
+	if got.Title != "After" {
+		t.Fatalf("returned title = %q, want After", got.Title)
+	}
+	stored, err := projection.GetChannel(svc.DB, peer.ChannelID)
+	if err != nil || stored.Title != "After" {
+		t.Fatalf("stored channel = %+v, err=%v", stored, err)
+	}
+	remote, err := tg.GetBroadcastChannel(context.Background(), peer)
+	if err != nil || remote.Title != "After" {
+		t.Fatalf("remote title = %q, err=%v", remote.Title, err)
+	}
+}
+
+func TestRenameDriveKeepsLocalTitleOnTelegramFailure(t *testing.T) {
+	svc, tg, _, _ := newService(t)
+	_ = tg
+	peer := tgclient.InputPeer{ChannelID: 88888, AccessHash: 99999}
+	if err := projection.InsertChannel(svc.DB, projection.Channel{
+		ChannelID: peer.ChannelID, AccessHash: peer.AccessHash, Title: "Original",
+		Kind: projection.KindShared, PersonalBackfillDone: true,
+	}); err != nil {
+		t.Fatalf("seed channel: %v", err)
+	}
+
+	for _, title := range []string{"", "   ", strings.Repeat("a", 129)} {
+		if _, err := svc.RenameDrive(context.Background(), peer.ChannelID, title); err == nil {
+			t.Fatalf("RenameDrive(%q) succeeded, want validation error", title)
+		}
+	}
+	if _, err := svc.RenameDrive(context.Background(), peer.ChannelID, "Changed"); err == nil {
+		t.Fatal("RenameDrive succeeded without a Telegram channel")
+	}
+	stored, err := projection.GetChannel(svc.DB, peer.ChannelID)
+	if err != nil || stored.Title != "Original" {
+		t.Fatalf("local title changed after failure: %+v, err=%v", stored, err)
+	}
+}
+
+func TestRemoveSharedDriveForgetsLocallyWithoutLeavingTelegram(t *testing.T) {
+	svc, tg, _, active := newService(t)
+	peer := tgclient.InputPeer{ChannelID: 77777, AccessHash: 88888}
+	tg.SeedChannel(peer, "Shared")
+	if err := projection.InsertChannel(svc.DB, projection.Channel{
+		ChannelID: peer.ChannelID, AccessHash: peer.AccessHash, Title: "Shared",
+		Kind: projection.KindShared, PersonalBackfillDone: true,
+	}); err != nil {
+		t.Fatalf("seed channel: %v", err)
+	}
+	*active = peer.ChannelID
+
+	if err := svc.RemoveSharedDrive(context.Background(), peer.ChannelID); err != nil {
+		t.Fatalf("RemoveSharedDrive: %v", err)
+	}
+	if _, err := projection.GetChannel(svc.DB, peer.ChannelID); err == nil {
+		t.Fatal("shared channel still registered after local removal")
+	}
+	if *active != personalChannelID {
+		t.Fatalf("active = %d, want personal %d", *active, personalChannelID)
+	}
+	if left := tg.LeftChannels(); len(left) != 0 {
+		t.Fatalf("RemoveSharedDrive left channels = %+v, want none", left)
+	}
+	if _, err := tg.ResolveDriveChannel(context.Background(), peer.ChannelID); err != nil {
+		t.Fatalf("remote channel disappeared after local removal: %v", err)
+	}
+
+	if err := svc.RemoveSharedDrive(context.Background(), personalChannelID); err == nil {
+		t.Fatal("RemoveSharedDrive accepted the personal drive")
+	}
+	if _, err := projection.GetChannel(svc.DB, personalChannelID); err != nil {
+		t.Fatalf("personal channel removed by rejected call: %v", err)
+	}
+}

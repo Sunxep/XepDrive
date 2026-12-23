@@ -209,6 +209,17 @@ func UpdateInviteLink(db *sql.DB, channelID int64, link string) error {
 	return nil
 }
 
+// UpdateChannelTitle persists a renamed channel title after Telegram accepts it.
+func UpdateChannelTitle(db *sql.DB, channelID int64, title string) error {
+	if channelID == 0 {
+		return fmt.Errorf("projection: update channel title: id is zero")
+	}
+	if _, err := db.Exec(`UPDATE channels SET title = ? WHERE channel_id = ?`, title, channelID); err != nil {
+		return fmt.Errorf("projection: update channel title: %w", err)
+	}
+	return nil
+}
+
 // UpdateAccessHash refreshes the cached access_hash. Telegram occasionally
 // rotates these; sync paths should call this when ResolveDriveChannel
 // returns a different value than the one stored.

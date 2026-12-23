@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -587,6 +588,172 @@ func StorageUsed(db *sql.DB, channelID int64) (int64, error) {
 		WHERE channel_id = ? AND tombstoned = 0
 	`, channelID).Scan(&total)
 	return total, err
+}
+
+// StorageTypeStat groups live files by their general media category.
+type StorageTypeStat struct {
+	Kind  string `json:"kind"`
+	Bytes int64  `json:"bytes"`
+	Files int64  `json:"files"`
+}
+
+// StorageFileStat is one of the largest live files in a drive.
+type StorageFileStat struct {
+	MsgID      int64  `json:"msg_id"`
+	Name       string `json:"name"`
+	Size       int64  `json:"size"`
+	ParentID   string `json:"parent_id"`
+	UploadTime int64  `json:"upload_time"`
+	Encrypted  bool   `json:"encrypted"`
+}
+
+// DriveStorageStat is the live usage of one known drive.
+type DriveStorageStat struct {
+	ChannelID int64  `json:"channel_id"`
+	Title     string `json:"title"`
+	Kind      string `json:"kind"`
+	Bytes     int64  `json:"bytes"`
+	Files     int64  `json:"files"`
+	Folders   int64  `json:"folders"`
+}
+
+// StorageBreakdown is the real storage view for the active drive plus each
+// known drive. Telegram does not expose an account storage quota, so no
+// "available" figure is invented here.
+type StorageBreakdown struct {
+	ChannelID   int64              `json:"channel_id"`
+	UsedBytes   int64              `json:"used_bytes"`
+	FileCount   int64              `json:"file_count"`
+	FolderCount int64              `json:"folder_count"`
+	ByType      []StorageTypeStat  `json:"by_type"`
+	LargeFiles  []StorageFileStat  `json:"large_files"`
+	Drives      []DriveStorageStat `json:"drives"`
+	TrashCount  int64              `json:"trash_count"`
+	TrashBytes  int64              `json:"trash_bytes"`
+}
+
+func storageKindForName(name string) string {
+	dot := strings.LastIndexByte(name, '.')
+	if dot <= 0 || dot == len(name)-1 {
+		return "other"
+	}
+	switch strings.ToLower(name[dot+1:]) {
+	case "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "bmp", "svg":
+		return "images"
+	case "mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp", "ts":
+		return "videos"
+	case "mp3", "m4a", "m4b", "flac", "wav", "ogg", "opus", "aac", "wma":
+		return "audio"
+	case "pdf", "txt", "md", "json", "csv", "log", "xml", "yml", "yaml", "ini", "srt", "doc", "docx", "xls", "xlsx", "ppt", "pptx":
+		return "documents"
+	case "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso":
+		return "archives"
+	default:
+		return "other"
+	}
+}
+
+// StorageBreakdownSummary reads live file, folder, type, large-file, per-drive
+// and trash totals from the projection. It is read-only and never dials
+// Telegram.
+func StorageBreakdownSummary(db *sql.DB, channelID int64) (StorageBreakdown, error) {
+	out := StorageBreakdown{
+		ChannelID:  channelID,
+		ByType:     []StorageTypeStat{},
+		LargeFiles: []StorageFileStat{},
+		Drives:     []DriveStorageStat{},
+	}
+	typeTotals := map[string]*StorageTypeStat{}
+	rows, err := db.Query(`
+		SELECT f.msg_id, COALESCE(d.display_name, f.name), f.size, f.parent_id,
+		       f.upload_time, f.encrypted
+		FROM files f
+		LEFT JOIN dirents d
+		  ON d.channel_id = f.channel_id AND d.object_id = 'f:' || f.msg_id
+		WHERE f.channel_id = ? AND f.tombstoned = 0
+		ORDER BY f.size DESC, f.msg_id DESC
+	`, channelID)
+	if err != nil {
+		return out, fmt.Errorf("projection: storage files: %w", err)
+	}
+	for rows.Next() {
+		var f StorageFileStat
+		var encrypted int
+		if err := rows.Scan(&f.MsgID, &f.Name, &f.Size, &f.ParentID, &f.UploadTime, &encrypted); err != nil {
+			_ = rows.Close()
+			return out, fmt.Errorf("projection: scan storage file: %w", err)
+		}
+		f.Encrypted = encrypted != 0
+		out.UsedBytes += f.Size
+		out.FileCount++
+		kind := storageKindForName(f.Name)
+		stat := typeTotals[kind]
+		if stat == nil {
+			stat = &StorageTypeStat{Kind: kind}
+			typeTotals[kind] = stat
+		}
+		stat.Bytes += f.Size
+		stat.Files++
+		if len(out.LargeFiles) < 10 {
+			out.LargeFiles = append(out.LargeFiles, f)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return out, fmt.Errorf("projection: iterate storage files: %w", err)
+	}
+	_ = rows.Close()
+	for _, stat := range typeTotals {
+		out.ByType = append(out.ByType, *stat)
+	}
+	sort.Slice(out.ByType, func(i, j int) bool {
+		if out.ByType[i].Bytes == out.ByType[j].Bytes {
+			return out.ByType[i].Kind < out.ByType[j].Kind
+		}
+		return out.ByType[i].Bytes > out.ByType[j].Bytes
+	})
+	if err := db.QueryRow(`
+		SELECT COUNT(*) FROM folders WHERE channel_id = ? AND tombstoned = 0
+	`, channelID).Scan(&out.FolderCount); err != nil {
+		return out, fmt.Errorf("projection: storage folders: %w", err)
+	}
+
+	driveRows, err := db.Query(`
+		SELECT c.channel_id, c.title, c.kind,
+		       COALESCE((SELECT SUM(f.size) FROM files f WHERE f.channel_id = c.channel_id AND f.tombstoned = 0), 0),
+		       COALESCE((SELECT COUNT(*) FROM files f WHERE f.channel_id = c.channel_id AND f.tombstoned = 0), 0),
+		       COALESCE((SELECT COUNT(*) FROM folders fo WHERE fo.channel_id = c.channel_id AND fo.tombstoned = 0), 0)
+		FROM channels c
+		ORDER BY CASE c.kind WHEN 'personal' THEN 0 ELSE 1 END, c.joined_at ASC, c.channel_id ASC
+	`)
+	if err != nil {
+		return out, fmt.Errorf("projection: storage drives: %w", err)
+	}
+	for driveRows.Next() {
+		var d DriveStorageStat
+		if err := driveRows.Scan(&d.ChannelID, &d.Title, &d.Kind, &d.Bytes, &d.Files, &d.Folders); err != nil {
+			_ = driveRows.Close()
+			return out, fmt.Errorf("projection: scan storage drive: %w", err)
+		}
+		out.Drives = append(out.Drives, d)
+	}
+	if err := driveRows.Err(); err != nil {
+		_ = driveRows.Close()
+		return out, fmt.Errorf("projection: iterate storage drives: %w", err)
+	}
+	_ = driveRows.Close()
+
+	// Trash columns are best-effort so older projections without the table stay readable.
+	_ = db.QueryRow(`
+		SELECT COUNT(*), COALESCE(SUM(COALESCE(f.size, 0)), 0)
+		FROM trash_entries t
+		LEFT JOIN files f
+		  ON f.channel_id = t.channel_id
+		 AND t.object_kind = 'file'
+		 AND f.msg_id = CAST(SUBSTR(t.object_id, 3) AS INTEGER)
+		WHERE t.channel_id = ?
+	`, channelID).Scan(&out.TrashCount, &out.TrashBytes)
+	return out, nil
 }
 
 func FolderSize(db *sql.DB, channelID int64, folderID string) (int64, error) {

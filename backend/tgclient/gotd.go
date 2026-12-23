@@ -1027,6 +1027,19 @@ func (g *Gotd) ResolveDriveChannel(ctx context.Context, channelID int64) (InputP
 	return peer, err
 }
 
+func (g *Gotd) EditChannelTitle(ctx context.Context, peer InputPeer, title string) error {
+	return g.run(ctx, func(ctx context.Context, api *tg.Client) error {
+		_, err := api.ChannelsEditTitle(ctx, &tg.ChannelsEditTitleRequest{
+			Channel: &tg.InputChannel{
+				ChannelID:  peer.ChannelID,
+				AccessHash: peer.AccessHash,
+			},
+			Title: title,
+		})
+		return err
+	})
+}
+
 func (g *Gotd) LeaveChannel(ctx context.Context, peer InputPeer) error {
 	return g.run(ctx, func(ctx context.Context, api *tg.Client) error {
 		return auth.LeaveChannel(ctx, api, &tg.InputChannel{

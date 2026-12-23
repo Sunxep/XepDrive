@@ -88,6 +88,16 @@ func (s *DriveService) CreatePersonalDrive() error {
 	return service.Create(s.host.appContext())
 }
 
+// CreatePersonalDriveNamed creates the personal Telegram channel with the
+// requested title, registers it locally and activates it.
+func (s *DriveService) CreatePersonalDriveNamed(title string) error {
+	service, err := s.requirePersonalDriveService()
+	if err != nil {
+		return err
+	}
+	return service.CreateNamed(s.host.appContext(), title)
+}
+
 func personalDriveCandidates(candidates []personaldriveservice.Candidate) []PersonalDriveCandidate {
 	result := make([]PersonalDriveCandidate, len(candidates))
 	for i, candidate := range candidates {

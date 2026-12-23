@@ -3,17 +3,22 @@
 
 import { useSyncExternalStore } from "react";
 import type {
+  AppVersionInfo,
   ChannelInfo,
   PendingJoinInfo,
   PersonalDriveCandidate,
   SelfUser,
+  TrashEntry,
 } from "../../bindings/TDrive/internal/app/models";
-import type { FileSystem } from "../../bindings/TDrive/backend/models";
+import type { FileMetaData, FileSystem, SearchResult } from "../../bindings/TDrive/backend/models";
+import type { StorageBreakdown } from "../../bindings/TDrive/backend/projection/models";
 import type { ResumableDownload, ResumableUpload } from "../../bindings/TDrive/backend/services/file/models";
+import { loadPreferences, type Preferences } from "@/lib/preferences";
 
 export type View = "splash" | "setup" | "auth" | "dashboard" | "fatal";
 export type AuthStep = "phone" | "code" | "password";
 export type Tab = "home" | "drives" | "transfers" | "account";
+export type SearchScope = "folder" | "drive";
 
 export interface NavCrumb {
   id: string;
@@ -50,6 +55,10 @@ export interface TransferRecord {
   channelID?: number;
   /** Backend resumable job, when the record came from ListResumable*. */
   jobID?: string;
+  /** Original file metadata so a failed download can be retried safely. */
+  retryFile?: FileMetaData;
+  fileMsgID?: number;
+  parentID?: string;
 }
 
 export interface RecentFile {
@@ -83,6 +92,13 @@ export interface AppState {
   tab: Tab;
   nav: NavCrumb[];
 
+  // Search
+  searchQuery: string;
+  searchScope: SearchScope;
+  searchResults: SearchResult[];
+  searchLoading: boolean;
+  searchError: string;
+
   // Active drive and files
   channels: ChannelInfo[];
   activeChannelId: number;
@@ -91,13 +107,27 @@ export interface AppState {
   entries: FileSystem | null;
   entriesLoading: boolean;
   storageUsed: number;
+  storageBreakdown: StorageBreakdown | null;
+  storageBreakdownLoading: boolean;
+  storageBreakdownError: string;
   recentFiles: RecentFile[];
+
+  // Trash / app metadata
+  trash: TrashEntry[];
+  trashLoading: boolean;
+  trashError: string;
+  appVersion: AppVersionInfo | null;
 
   // Transfers
   transfers: TransferRecord[];
   resumableUploads: ResumableUpload[];
   resumableDownloads: ResumableDownload[];
   resumableLoading: boolean;
+  resumableError: string;
+
+  // UI preferences and connectivity
+  prefs: Preferences;
+  online: boolean;
 
   safeArea: SafeArea;
 }
@@ -118,6 +148,11 @@ const initial: AppState = {
   driveError: "",
   tab: "home",
   nav: [],
+  searchQuery: "",
+  searchScope: "folder",
+  searchResults: [],
+  searchLoading: false,
+  searchError: "",
   channels: [],
   activeChannelId: 0,
   myUserId: 0,
@@ -125,11 +160,21 @@ const initial: AppState = {
   entries: null,
   entriesLoading: false,
   storageUsed: 0,
+  storageBreakdown: null,
+  storageBreakdownLoading: false,
+  storageBreakdownError: "",
   recentFiles: [],
+  trash: [],
+  trashLoading: false,
+  trashError: "",
+  appVersion: null,
   transfers: [],
   resumableUploads: [],
   resumableDownloads: [],
   resumableLoading: false,
+  resumableError: "",
+  prefs: loadPreferences(),
+  online: typeof navigator === "undefined" ? true : navigator.onLine !== false,
   safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
 };
 

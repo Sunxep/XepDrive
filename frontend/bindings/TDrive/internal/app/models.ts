@@ -92,6 +92,15 @@ export interface FileSortPreference {
 }
 
 /**
+ * FolderCrumb is one step of a live folder path used to locate search results.
+ */
+export interface FolderCrumb {
+    "id": string;
+    "name": string;
+    "parent_id": string;
+}
+
+/**
  * GalleryItem keeps existing file wire fields while adding immutable content
  * identity. Pixel caches must use content identity, never a filename alone.
  */

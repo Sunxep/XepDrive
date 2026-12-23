@@ -25,6 +25,7 @@ export type {
     DownloadResult,
     EncryptionStatus,
     FileSortPreference,
+    FolderCrumb,
     GalleryItem,
     GalleryPage,
     GalleryStorage,

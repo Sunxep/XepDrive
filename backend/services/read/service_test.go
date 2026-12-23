@@ -354,3 +354,46 @@ func TestTelegramRootFilesSkipsInternalHeadersBeforeProjection(t *testing.T) {
 		t.Fatalf("files = %+v, want only the unencrypted legacy upload", files)
 	}
 }
+
+func TestFolderPathReturnsRootToLeafChain(t *testing.T) {
+	svc, db, _ := newTestService(t)
+	project(t, db, 10, projection.Op{Type: projection.OpMkdir, Obj: "d:a", Parent: projection.RootParent, Name: "Alpha"})
+	project(t, db, 11, projection.Op{Type: projection.OpMkdir, Obj: "d:b", Parent: "d:a", Name: "Beta"})
+	project(t, db, 12, projection.Op{Type: projection.OpMkdir, Obj: "d:c", Parent: "d:b", Name: "Gamma"})
+
+	got, err := svc.FolderPath(testChannelID, "d:c")
+	if err != nil {
+		t.Fatalf("FolderPath: %v", err)
+	}
+	if len(got) != 3 || got[0].ID != "d:a" || got[0].Name != "Alpha" ||
+		got[1].ID != "d:b" || got[1].Name != "Beta" || got[2].ID != "d:c" || got[2].Name != "Gamma" {
+		t.Fatalf("path = %+v", got)
+	}
+
+	for _, folderID := range []string{"", projection.RootParent, "d:missing"} {
+		empty, err := svc.FolderPath(testChannelID, folderID)
+		if err != nil {
+			t.Fatalf("FolderPath(%q): %v", folderID, err)
+		}
+		if len(empty) != 0 {
+			t.Fatalf("FolderPath(%q) = %+v, want empty", folderID, empty)
+		}
+	}
+}
+
+func TestStorageBreakdownDelegatesToProjection(t *testing.T) {
+	svc, db, _ := newTestService(t)
+	project(t, db, 20, projection.Op{
+		Type: projection.OpFileUpload, Parent: projection.RootParent, Name: "clip.mp4", FileSize: 55, FileUploadTime: 123,
+	})
+	got, err := svc.StorageBreakdown(testChannelID)
+	if err != nil {
+		t.Fatalf("StorageBreakdown: %v", err)
+	}
+	if got.ChannelID != testChannelID || got.UsedBytes != 55 || got.FileCount != 1 {
+		t.Fatalf("breakdown = %+v", got)
+	}
+	if len(got.ByType) != 1 || got.ByType[0].Kind != "videos" || got.ByType[0].Bytes != 55 {
+		t.Fatalf("by_type = %+v", got.ByType)
+	}
+}

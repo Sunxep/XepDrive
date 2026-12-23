@@ -5,10 +5,21 @@ import { api } from "@/lib/api";
 import { errText } from "@/lib/format";
 import { getState, set, useApp } from "@/state/store";
 
-function AuthShell({ children }: { children: React.ReactNode }) {
+function AuthShell({ title, children }: { title?: string; children: React.ReactNode }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 p-6">
-      <h1 className="text-2xl font-semibold">XepDrive</h1>
+    <div
+      className="x-scroll flex h-full flex-col items-center justify-center gap-4 overflow-y-auto p-6"
+      style={{
+        paddingTop: "max(1.5rem, env(safe-area-inset-top))",
+        paddingBottom: "max(1.5rem, env(safe-area-inset-bottom))",
+      }}
+    >
+      <div className="flex flex-col items-center gap-1.5">
+        <span className="x-panel-strong flex size-14 items-center justify-center rounded-2xl text-lg font-semibold tracking-tight text-[var(--x-text)]">
+          X
+        </span>
+        <h1 className="x-heading mt-1 text-2xl font-semibold">{title ?? "XepDrive"}</h1>
+      </div>
       {children}
     </div>
   );
@@ -20,10 +31,10 @@ function PhoneStep() {
 
   return (
     <AuthShell>
-      <p className="max-w-sm text-center text-sm text-white/60">
+      <p className="max-w-sm text-center text-sm leading-relaxed text-[var(--x-muted)]">
         Enter the phone number for your Telegram account. XepDrive sends a login code to it.
       </p>
-      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-white/70">
+      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-[var(--x-muted)]">
         Phone number
         <GlassInput
           value={phone}
@@ -36,13 +47,13 @@ function PhoneStep() {
         />
       </label>
       {app.authError && (
-        <p role="alert" className="max-w-sm text-center text-sm text-red-300">
+        <p role="alert" className="x-alert-error max-w-sm px-3 py-2 text-center text-sm">
           {app.authError}
         </p>
       )}
       <GlassActionButton
         material="tinted"
-        className="bg-teal-600 text-white"
+        className="bg-[var(--x-accent)] text-[var(--x-accent-ink)]"
         size="lg"
         pendingLabel="Sending"
         successLabel="Code sent"
@@ -90,10 +101,10 @@ function CodeStep() {
 
   return (
     <AuthShell>
-      <p className="max-w-sm text-center text-sm text-white/60">
+      <p className="max-w-sm text-center text-sm leading-relaxed text-[var(--x-muted)]">
         XepDrive sent a login code to {app.phone}. Enter it below.
       </p>
-      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-white/70">
+      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-[var(--x-muted)]">
         Login code
         <GlassInput
           value={code}
@@ -105,7 +116,7 @@ function CodeStep() {
         />
       </label>
       {app.authError && (
-        <p role="alert" className="max-w-sm text-center text-sm text-red-300">
+        <p role="alert" className="x-alert-error max-w-sm px-3 py-2 text-center text-sm">
           {app.authError}
         </p>
       )}
@@ -121,11 +132,11 @@ function CodeStep() {
         <GlassButton
           size="lg"
           material="tinted"
-          className="bg-teal-600 text-white"
+          className="bg-[var(--x-accent)]! text-[var(--x-accent-ink)]!"
           disabled={busy}
           onClick={() => void verify()}
         >
-          Verify
+          {busy ? "Verifying…" : "Verify"}
         </GlassButton>
       </div>
     </AuthShell>
@@ -156,13 +167,13 @@ function PasswordStep() {
 
   return (
     <AuthShell>
-      <p className="max-w-sm text-center text-sm text-white/60">
+      <p className="max-w-sm text-center text-sm leading-relaxed text-[var(--x-muted)]">
         This account has two-step verification. Enter your Telegram password.
       </p>
       {app.authHint && (
-        <p className="max-w-sm text-center text-sm text-white/50">Hint: {app.authHint}</p>
+        <p className="max-w-sm text-center text-sm text-[var(--x-faint)]">Hint: {app.authHint}</p>
       )}
-      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-white/70">
+      <label className="flex w-full max-w-sm flex-col gap-1.5 text-sm text-[var(--x-muted)]">
         Password
         <GlassInput
           value={password}
@@ -173,18 +184,18 @@ function PasswordStep() {
         />
       </label>
       {app.authError && (
-        <p role="alert" className="max-w-sm text-center text-sm text-red-300">
+        <p role="alert" className="x-alert-error max-w-sm px-3 py-2 text-center text-sm">
           {app.authError}
         </p>
       )}
       <GlassButton
         size="lg"
         material="tinted"
-        className="bg-teal-600 text-white"
+        className="bg-[var(--x-accent)]! text-[var(--x-accent-ink)]!"
         disabled={busy}
         onClick={() => void unlock()}
       >
-        Unlock
+        {busy ? "Unlocking…" : "Unlock"}
       </GlassButton>
     </AuthShell>
   );

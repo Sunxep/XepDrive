@@ -192,6 +192,13 @@ export function GetFolderContents(parentID: string): $CancellablePromise<backend
     return $Call.ByID(86663918, parentID);
 }
 
+/**
+ * GetFolderPath resolves the live folder chain from root to folderID.
+ */
+export function GetFolderPath(folderID: string): $CancellablePromise<$models.FolderCrumb[] | null> {
+    return $Call.ByID(1064816507, folderID);
+}
+
 export function GetFolderSize(folderID: string): $CancellablePromise<number> {
     return $Call.ByID(4043922613, folderID);
 }
@@ -239,6 +246,14 @@ export function GetMountDriveLetter(): $CancellablePromise<$models.MountDriveLet
 
 export function GetPhotoBackupState(): $CancellablePromise<$models.PhotoBackupState> {
     return $Call.ByID(3024515271);
+}
+
+/**
+ * GetStorageBreakdown returns real projection-backed storage statistics for
+ * the active drive and every known drive.
+ */
+export function GetStorageBreakdown(): $CancellablePromise<projection$0.StorageBreakdown> {
+    return $Call.ByID(3499869896);
 }
 
 export function GetStorageUsed(): $CancellablePromise<number> {

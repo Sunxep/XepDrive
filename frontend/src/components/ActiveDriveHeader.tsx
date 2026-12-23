@@ -45,12 +45,12 @@ export default function ActiveDriveHeader({
   const subtitle = active ? `${kindLabel} · ${countLabel}` : "No drive selected";
 
   const titleBlock = (
-    <>
-      <h1 className="truncate text-[22px] leading-tight font-semibold tracking-[-0.01em] text-white">
+    <span className="block min-w-0 text-left">
+      <span className="x-heading block truncate text-[22px] leading-tight font-semibold">
         {active?.title ?? "XepDrive"}
-      </h1>
-      <p className="mt-0.5 truncate text-[13px] text-white/45">{subtitle}</p>
-    </>
+      </span>
+      <span className="mt-0.5 block truncate text-[13px] text-[var(--x-muted)]">{subtitle}</span>
+    </span>
   );
 
   return (
@@ -62,10 +62,13 @@ export default function ActiveDriveHeader({
               <button
                 type="button"
                 aria-label="Switch drive"
-                className="flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-xl text-left outline-none transition-transform duration-150 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sky-400/70 motion-reduce:transform-none"
+                className="flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-xl text-left outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-[var(--x-ring)] active:scale-[0.99] motion-reduce:transform-none"
               >
-                <span className="min-w-0">{titleBlock}</span>
-                <HugeiconsIcon icon={ArrowDown01Icon} className="mt-1 size-4 shrink-0 text-white/45" />
+                {titleBlock}
+                <HugeiconsIcon
+                  icon={ArrowDown01Icon}
+                  className="mt-1 size-4 shrink-0 text-[var(--x-faint)]"
+                />
               </button>
             </GlassDropdownMenuTrigger>
             <GlassDropdownMenuContent align="start">
@@ -76,12 +79,9 @@ export default function ActiveDriveHeader({
                     key={channel.id}
                     onSelect={() => void switchChannel(Number(channel.id))}
                   >
-                    <HugeiconsIcon
-                      icon={channel.kind === "personal" ? HardDriveIcon : UserGroupIcon}
-                      className="text-white/60"
-                    />
+                    <HugeiconsIcon icon={channel.kind === "personal" ? HardDriveIcon : UserGroupIcon} />
                     <span className="min-w-0 flex-1 truncate">{channel.title}</span>
-                    {isActive && <HugeiconsIcon icon={Tick02Icon} className="text-sky-300" />}
+                    {isActive && <HugeiconsIcon icon={Tick02Icon} />}
                   </GlassDropdownMenuItem>
                 );
               })}

@@ -123,6 +123,29 @@ func (s *DriveService) CreateSharedDrive(title string, requireApproval bool) (Ch
 	return channelInfo(row, row.ChannelID), nil
 }
 
+// RenameDrive renames a drive on Telegram and returns the updated row.
+func (s *DriveService) RenameDrive(channelID int64, title string) (ChannelInfo, error) {
+	svc, err := s.requireChannelService()
+	if err != nil {
+		return ChannelInfo{}, err
+	}
+	row, err := svc.RenameDrive(s.host.appContext(), channelID, title)
+	if err != nil {
+		return ChannelInfo{}, err
+	}
+	return channelInfo(row, s.host.activeChannelID()), nil
+}
+
+// RemoveSharedDrive forgets a shared drive locally without leaving or deleting
+// the Telegram channel.
+func (s *DriveService) RemoveSharedDrive(channelID int64) error {
+	svc, err := s.requireChannelService()
+	if err != nil {
+		return err
+	}
+	return svc.RemoveSharedDrive(s.host.appContext(), channelID)
+}
+
 // JoinSharedDrive imports an invite link. Immediate links return a joined
 // channel. Approval-required links send a Telegram join request and return a
 // durable pending record that can be checked later.

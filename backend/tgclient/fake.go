@@ -1175,6 +1175,28 @@ func (f *Fake) ResolveDriveChannel(ctx context.Context, channelID int64) (InputP
 	return ch.Peer, nil
 }
 
+func (f *Fake) EditChannelTitle(ctx context.Context, peer InputPeer, title string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ch, ok := f.channels[peer.ChannelID]
+	if !ok {
+		return fmt.Errorf("tgclient.Fake: channel %d not found", peer.ChannelID)
+	}
+	ch.Title = title
+	f.channels[peer.ChannelID] = ch
+	for i := range f.ownedBroadcast {
+		if f.ownedBroadcast[i].ID == peer.ChannelID {
+			f.ownedBroadcast[i].Title = title
+		}
+	}
+	for i := range f.joinedBroadcast {
+		if f.joinedBroadcast[i].ID == peer.ChannelID {
+			f.joinedBroadcast[i].Title = title
+		}
+	}
+	return nil
+}
+
 func (f *Fake) LeaveChannel(ctx context.Context, peer InputPeer) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

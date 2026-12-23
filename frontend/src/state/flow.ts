@@ -8,20 +8,40 @@ import { canSaveToDownloads, saveToDownloads } from "@/lib/android-downloads";
 import { interceptBack } from "@/lib/back";
 import { api, type LogoutMode } from "@/lib/api";
 import { onRuntimeEvent } from "@/lib/events";
-import { errText } from "@/lib/format";
-import { getState, set, type NavCrumb, type RecentFile, type Tab, type TransferRecord } from "./store";
+import { errText, formatBytes, opErrText } from "@/lib/format";
+import {
+  applyPreferencesToDocument,
+  savePreferences,
+  type Preferences,
+} from "@/lib/preferences";
+import {
+  getState,
+  set,
+  type NavCrumb,
+  type RecentFile,
+  type SearchScope,
+  type Tab,
+  type TransferRecord,
+} from "./store";
 import type {
   ChannelInfo,
   OperationResult,
   PendingJoinInfo,
   PersonalDriveCandidate,
-  ResumableDownloadsResult,
+  TrashEntry,
 } from "../../bindings/TDrive/internal/app/models";
-import type { FileMetaData, Folder } from "../../bindings/TDrive/backend/models";
-import type { ResumableUpload } from "../../bindings/TDrive/backend/services/file/models";
+import type {
+  FileMetaData,
+  Folder,
+  SearchResult,
+} from "../../bindings/TDrive/backend/models";
+import type {
+  ResumableDownload,
+  ResumableUpload,
+} from "../../bindings/TDrive/backend/services/file/models";
 
-function opErrText(result: OperationResult): string {
-  return result.error?.message ?? "The operation failed.";
+function opMessage(result: OperationResult | null | undefined): string {
+  return opErrText(result) || "The operation failed.";
 }
 
 /** Request id echoed by download_progress events; works without secure-context UUIDs. */
@@ -50,6 +70,37 @@ function normalizeHint(hint: unknown): string {
 export function currentParentId(): string {
   const nav = getState().nav;
   return nav.length === 0 ? "" : nav[nav.length - 1].id;
+}
+
+// --- preferences -----------------------------------------------------------
+
+export function updatePreferences(patch: Partial<Preferences>): void {
+  const next: Preferences = { ...getState().prefs, ...patch };
+  savePreferences(next);
+  applyPreferencesToDocument(next);
+  set({ prefs: next });
+}
+
+/** Sorting is a browsing preference: keep local prefs and the backend copy in sync. */
+export function setSortPreference(patch: Partial<Pick<Preferences, "sortKey" | "sortDirection" | "foldersFirst">>): void {
+  const next: Preferences = { ...getState().prefs, ...patch };
+  savePreferences(next);
+  applyPreferencesToDocument(next);
+  set({ prefs: next });
+  const key = next.sortKey === "modified" || next.sortKey === "upload" ? "date" : next.sortKey;
+  void api
+    .setFileSortPreference({ key, direction: next.sortDirection })
+    .catch(() => {
+      // A local-only preference still works for this device session.
+    });
+}
+
+export function updateViewMode(viewMode: Preferences["viewMode"]): void {
+  updatePreferences({ viewMode });
+}
+
+export function setOnline(online: boolean): void {
+  if (getState().online !== online) set({ online });
 }
 
 // --- recent files (local, per device) ---------------------------------------
@@ -102,10 +153,123 @@ function rememberRecentFile(file: FileMetaData, channelID: number): void {
   set({ recentFiles: next });
 }
 
+// --- search -----------------------------------------------------------------
+
+let searchTimer: number | undefined;
+let searchSeq = 0;
+
+function cancelSearchTimer(): void {
+  if (searchTimer !== undefined) {
+    window.clearTimeout(searchTimer);
+    searchTimer = undefined;
+  }
+  searchSeq += 1;
+}
+
+async function executeDriveSearch(query: string, seq: number, channelID: number): Promise<void> {
+  try {
+    const results = await api.search(query, 100);
+    if (seq !== searchSeq || channelID !== getState().activeChannelId) return;
+    set({ searchResults: results, searchLoading: false, searchError: "" });
+  } catch (err) {
+    if (seq !== searchSeq || channelID !== getState().activeChannelId) return;
+    set({
+      searchResults: [],
+      searchLoading: false,
+      searchError: errText(err),
+    });
+  }
+}
+
+function startDriveSearch(query: string): void {
+  cancelSearchTimer();
+  const trimmed = query.trim();
+  if (!trimmed) {
+    set({ searchResults: [], searchLoading: false, searchError: "" });
+    return;
+  }
+  const channelID = getState().activeChannelId;
+  if (channelID <= 0) {
+    set({ searchResults: [], searchLoading: false, searchError: "" });
+    return;
+  }
+  const seq = searchSeq;
+  set({ searchLoading: true, searchError: "", searchResults: [] });
+  searchTimer = window.setTimeout(() => {
+    searchTimer = undefined;
+    void executeDriveSearch(trimmed, seq, channelID);
+  }, 280);
+}
+
+export function setSearchQuery(query: string): void {
+  set({ searchQuery: query });
+  if (getState().searchScope === "drive") {
+    startDriveSearch(query);
+  } else if (getState().searchResults.length > 0 || getState().searchError) {
+    set({ searchResults: [], searchLoading: false, searchError: "" });
+  }
+}
+
+export function setSearchScope(scope: SearchScope): void {
+  if (getState().searchScope === scope) return;
+  set({ searchScope: scope, searchResults: [], searchLoading: false, searchError: "" });
+  if (scope === "drive") {
+    startDriveSearch(getState().searchQuery);
+  } else {
+    cancelSearchTimer();
+  }
+}
+
+export function clearSearch(): void {
+  cancelSearchTimer();
+  set({
+    searchQuery: "",
+    searchResults: [],
+    searchLoading: false,
+    searchError: "",
+  });
+}
+
+export function retrySearch(): void {
+  if (getState().searchScope === "drive") startDriveSearch(getState().searchQuery);
+}
+
+/** Navigate to the containing folder of a drive-wide search hit. */
+export async function revealSearchResult(result: SearchResult): Promise<void> {
+  const targetID = result.type === "folder" ? result.id : result.parent_id;
+  clearSearch();
+  try {
+    const crumbs = await api.getFolderPath(targetID);
+    const nav: NavCrumb[] = crumbs.map((crumb) => ({ id: crumb.id, name: crumb.name }));
+    set({ tab: "home", nav, entries: null });
+    await loadFolder(targetID);
+  } catch (err) {
+    toast.error("Could not open that location", { description: errText(err) });
+  }
+}
+
+/** Open a folder by id (used by search, move and recent navigation). */
+export async function openFolderLocation(folderID: string): Promise<void> {
+  try {
+    const crumbs = await api.getFolderPath(folderID);
+    const nav: NavCrumb[] = crumbs.map((crumb) => ({ id: crumb.id, name: crumb.name }));
+    set({ tab: "home", nav, entries: null });
+    await loadFolder(folderID);
+  } catch (err) {
+    toast.error("Could not open this folder", { description: errText(err) });
+  }
+}
+
 // --- startup and auth -------------------------------------------------------
 
 export async function initialize(): Promise<void> {
-  set({ view: "splash", fatal: "", recentFiles: loadStoredRecents() });
+  applyPreferencesToDocument(getState().prefs);
+  set({
+    view: "splash",
+    fatal: "",
+    recentFiles: loadStoredRecents(),
+    online: typeof navigator === "undefined" ? true : navigator.onLine !== false,
+  });
   try {
     await api.waitForBackendReady();
     const status = await api.checkSystemStatus();
@@ -145,6 +309,7 @@ export async function prepareAndContinue(): Promise<void> {
 }
 
 export async function openDashboard(error = ""): Promise<void> {
+  clearSearch();
   set({
     view: "dashboard",
     tab: "home",
@@ -154,6 +319,10 @@ export async function openDashboard(error = ""): Promise<void> {
     driveError: error,
     driveSetupError: error,
     driveBusy: "",
+    searchQuery: "",
+    searchResults: [],
+    searchLoading: false,
+    searchError: "",
   });
   const [channels, activeId, userId, storage] = await Promise.all([
     api.listChannels().catch(() => [] as ChannelInfo[]),
@@ -170,8 +339,26 @@ export async function openDashboard(error = ""): Promise<void> {
   });
   void api.me().then((user) => set({ selfUser: user })).catch(() => {});
   void api.safeAreaInsets().then((insets) => set({ safeArea: insets })).catch(() => {});
+  void api
+    .appVersion()
+    .then((info) => set({ appVersion: info }))
+    .catch(() => {});
+  void api
+    .getFileSortPreference()
+    .then((pref) => {
+      if (!pref) return;
+      const key: Preferences["sortKey"] =
+        pref.key === "date" ? "modified" : (pref.key as Preferences["sortKey"]);
+      if (!["name", "size", "modified", "upload", "type"].includes(key)) return;
+      const direction: Preferences["sortDirection"] = pref.direction === "desc" ? "desc" : "asc";
+      const prefs: Preferences = { ...getState().prefs, sortKey: key, sortDirection: direction };
+      savePreferences(prefs);
+      set({ prefs });
+    })
+    .catch(() => {});
   if (activeChannelId > 0) {
     await loadFolder("");
+    void loadStorageBreakdown();
   }
 }
 
@@ -187,6 +374,7 @@ export function setTab(tab: Tab): void {
     void loadResumableTransfers();
   } else if (tab === "account") {
     void refreshAccount();
+    void loadStorageBreakdown();
   }
 }
 
@@ -216,11 +404,12 @@ function normalizeActiveID(channels: ChannelInfo[], activeID: number): number {
 
 export async function refreshDrives(): Promise<void> {
   try {
-    const [channels, activeId, pending, storage] = await Promise.all([
+    const [channels, activeId, pending, storage, breakdown] = await Promise.all([
       api.listChannels(),
       api.activeChannelID(),
       api.listPendingJoins().catch(() => [] as PendingJoinInfo[]),
       api.getStorageUsed().catch(() => getState().storageUsed),
+      api.getStorageBreakdown().catch(() => null),
     ]);
     const activeChannelId = normalizeActiveID(channels, Number(activeId) || 0);
     set({
@@ -228,6 +417,13 @@ export async function refreshDrives(): Promise<void> {
       activeChannelId,
       pendingJoins: pending,
       storageUsed: Number(storage) || 0,
+      ...(breakdown
+        ? {
+            storageBreakdown: breakdown,
+            storageBreakdownLoading: false,
+            storageBreakdownError: "",
+          }
+        : {}),
       driveError: "",
     });
   } catch (err) {
@@ -236,16 +432,48 @@ export async function refreshDrives(): Promise<void> {
 }
 
 export async function refreshAccount(): Promise<void> {
-  const [user, userId, storage] = await Promise.all([
+  const [user, userId, storage, version] = await Promise.all([
     api.me().catch(() => getState().selfUser),
     api.myUserID().catch(() => getState().myUserId),
     api.getStorageUsed().catch(() => getState().storageUsed),
+    api.appVersion().catch(() => getState().appVersion),
   ]);
   set({
     selfUser: user ?? getState().selfUser,
     myUserId: Number(userId) || getState().myUserId,
     storageUsed: Number(storage) || 0,
+    appVersion: version ?? getState().appVersion,
   });
+}
+
+let storageBreakdownSeq = 0;
+
+export async function loadStorageBreakdown(): Promise<void> {
+  if (getState().storageBreakdownLoading) return;
+  const seq = ++storageBreakdownSeq;
+  const channelID = getState().activeChannelId;
+  set({ storageBreakdownLoading: true, storageBreakdownError: "" });
+  try {
+    const breakdown = await api.getStorageBreakdown();
+    // Ignore stale results after a drive switch or another refresh started.
+    if (seq !== storageBreakdownSeq || getState().activeChannelId !== channelID) return;
+    set({
+      storageBreakdown: breakdown,
+      storageBreakdownLoading: false,
+      storageUsed: numberOr(breakdown.used_bytes, getState().storageUsed),
+    });
+  } catch (err) {
+    if (seq !== storageBreakdownSeq || getState().activeChannelId !== channelID) return;
+    set({
+      storageBreakdownLoading: false,
+      storageBreakdownError: errText(err),
+    });
+  }
+}
+
+function numberOr(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 export async function loadDriveCandidates(): Promise<void> {
@@ -262,20 +490,31 @@ export async function loadDriveCandidates(): Promise<void> {
 }
 
 async function activateChangedDrive(tab: Tab = "home"): Promise<void> {
-  const [channels, activeId, storage] = await Promise.all([
+  clearSearch();
+  const [channels, activeId, storage, breakdown] = await Promise.all([
     api.listChannels().catch(() => getState().channels),
     api.activeChannelID().catch(() => 0),
     api.getStorageUsed().catch(() => getState().storageUsed),
+    api.getStorageBreakdown().catch(() => null),
   ]);
   const activeChannelId = normalizeActiveID(channels, Number(activeId) || 0);
   set({
     channels,
     activeChannelId,
     storageUsed: Number(storage) || 0,
+    storageBreakdown: breakdown ?? null,
+    storageBreakdownLoading: false,
+    storageBreakdownError: "",
     tab,
     nav: [],
     entries: null,
     entriesLoading: false,
+    trash: [],
+    trashError: "",
+    resumableUploads: [],
+    resumableDownloads: [],
+    resumableLoading: false,
+    resumableError: "",
   });
   if (activeChannelId > 0) {
     await loadFolder("");
@@ -308,7 +547,7 @@ export async function recoverDriveAction(candidate: PersonalDriveCandidate): Pro
   set({ driveBusy: `recover:${candidate.id}`, driveError: "", driveSetupError: "" });
   try {
     await api.selectPersonalDrive(candidate.id);
-    toast.success(`Using "${candidate.title}"`);
+    toast.success(`Now using "${candidate.title}"`);
     await activateChangedDrive("home");
     void refreshDrives();
   } catch (err) {
@@ -320,14 +559,20 @@ export async function recoverDriveAction(candidate: PersonalDriveCandidate): Pro
   }
 }
 
-export async function createDrive(): Promise<boolean> {
+/** Create the personal drive with a user-chosen name. The name survives failures. */
+export async function createPersonalDriveAction(title: string): Promise<boolean> {
   if (getState().driveBusy) return false;
+  const trimmed = title.trim();
+  if (!trimmed) {
+    toast.error("Enter a name for your XepDrive");
+    return false;
+  }
   set({ driveBusy: "create-personal", driveError: "", driveSetupError: "" });
   let ok = false;
   try {
-    await api.createPersonalDrive();
+    await api.createPersonalDriveNamed(trimmed);
     ok = true;
-    toast.success("XepDrive created");
+    toast.success(`Created "${trimmed}"`);
     await activateChangedDrive("home");
     void refreshDrives();
   } catch (err) {
@@ -338,6 +583,11 @@ export async function createDrive(): Promise<boolean> {
     set({ driveBusy: "" });
   }
   return ok;
+}
+
+/** Backwards-compatible default creation used by older callers. */
+export async function createDrive(): Promise<boolean> {
+  return createPersonalDriveAction("XepDrive");
 }
 
 export async function createSharedDriveAction(
@@ -399,6 +649,55 @@ export async function joinSharedDriveAction(inviteLink: string): Promise<boolean
   return ok;
 }
 
+export async function renameDriveAction(channelID: number, title: string): Promise<boolean> {
+  const trimmed = title.trim();
+  if (!trimmed || getState().driveBusy) return false;
+  set({ driveBusy: `rename:${channelID}`, driveError: "" });
+  let ok = false;
+  try {
+    const updated = await api.renameDrive(channelID, trimmed);
+    ok = true;
+    set({
+      channels: getState().channels.map((channel) =>
+        Number(channel.id) === channelID
+          ? { ...channel, title: updated.title || trimmed }
+          : channel,
+      ),
+    });
+    toast.success(`Renamed to "${updated.title || trimmed}"`);
+  } catch (err) {
+    const message = errText(err);
+    set({ driveError: message });
+    toast.error("Could not rename the drive", { description: message });
+  } finally {
+    set({ driveBusy: "" });
+  }
+  return ok;
+}
+
+export async function removeSharedDriveAction(channelID: number, title: string): Promise<void> {
+  if (getState().driveBusy) return;
+  const previousActive = getState().activeChannelId;
+  set({ driveBusy: `remove:${channelID}`, driveError: "" });
+  try {
+    await api.removeSharedDrive(channelID);
+    toast.success(`Removed "${title}" from XepDrive`, {
+      description: "The Telegram channel was left untouched.",
+    });
+    if (previousActive === channelID) {
+      await activateChangedDrive("home");
+    } else {
+      await refreshDrives();
+    }
+  } catch (err) {
+    const message = errText(err);
+    set({ driveError: message });
+    toast.error("Could not remove the drive", { description: message });
+  } finally {
+    set({ driveBusy: "" });
+  }
+}
+
 export async function checkPendingJoinAction(pending: PendingJoinInfo): Promise<void> {
   if (getState().driveBusy) return;
   set({ driveBusy: `check:${pending.invite_hash}` });
@@ -452,7 +751,14 @@ export async function leaveSharedDriveAction(channelID: number, title: string): 
     const wasActive = previousActive === channelID || activeChannelId !== previousActive;
     set({ channels, activeChannelId, driveBusy: "" });
     if (wasActive) {
-      set({ nav: [], entries: null });
+      clearSearch();
+      set({
+        nav: [],
+        entries: null,
+        storageBreakdown: null,
+        storageBreakdownLoading: false,
+        storageBreakdownError: "",
+      });
       if (activeChannelId > 0) {
         await loadFolder("");
       }
@@ -504,6 +810,7 @@ async function reloadCurrentFolderQuietly(): Promise<void> {
 }
 
 export function navigateInto(folder: Folder): void {
+  clearSearch();
   const crumb: NavCrumb = { id: folder.id, name: folder.name };
   set({ nav: [...getState().nav, crumb], entries: null });
   void loadFolder(folder.id);
@@ -511,6 +818,7 @@ export function navigateInto(folder: Folder): void {
 
 /** index -1 is the drive root; otherwise the crumb at index. */
 export function navigateToCrumb(index: number): void {
+  clearSearch();
   const nav = getState().nav.slice(0, index + 1);
   set({ nav, entries: null });
   void loadFolder(index < 0 || nav.length === 0 ? "" : nav[nav.length - 1].id);
@@ -523,6 +831,7 @@ export async function refreshActive(): Promise<void> {
     await api.syncChannel(activeChannelId);
     await loadFolder(currentParentId());
     void api.getStorageUsed().then((n) => set({ storageUsed: Number(n) || 0 })).catch(() => {});
+    void loadStorageBreakdown();
   } catch (err) {
     toast.error("Refresh failed", { description: errText(err) });
   }
@@ -530,154 +839,334 @@ export async function refreshActive(): Promise<void> {
 
 // --- file actions ------------------------------------------------------------
 
-export async function createFolderAction(name: string): Promise<void> {
+export async function createFolderAction(name: string): Promise<boolean> {
   const trimmed = name.trim();
-  if (!trimmed) return;
+  if (!trimmed) return false;
   const { activeChannelId } = getState();
-  if (activeChannelId <= 0) return;
+  if (activeChannelId <= 0) return false;
   try {
     await api.createFolderForDrive(trimmed, currentParentId(), activeChannelId);
     toast.success(`Created "${trimmed}"`);
     await reloadCurrentFolderQuietly();
+    return true;
   } catch (err) {
     toast.error("Could not create the folder", { description: errText(err) });
+    return false;
   }
 }
 
-export async function renameFileAction(msgID: number, name: string): Promise<void> {
+export async function renameFileAction(msgID: number, name: string): Promise<boolean> {
   const trimmed = name.trim();
-  if (!trimmed) return;
+  if (!trimmed) return false;
   try {
     const result = await api.renameFile(msgID, trimmed);
-    if (!result.ok) throw new Error(opErrText(result));
+    if (!result.ok) throw new Error(opMessage(result));
     toast.success("Renamed");
     await reloadCurrentFolderQuietly();
+    return true;
   } catch (err) {
     toast.error("Could not rename the file", { description: errText(err) });
+    return false;
   }
 }
 
-export async function renameFolderAction(folderID: string, name: string): Promise<void> {
+export async function renameFolderAction(folderID: string, name: string): Promise<boolean> {
   const trimmed = name.trim();
-  if (!trimmed) return;
+  if (!trimmed) return false;
   try {
     const result = await api.renameFolder(folderID, trimmed);
-    if (!result.ok) throw new Error(opErrText(result));
+    if (!result.ok) throw new Error(opMessage(result));
     toast.success("Renamed");
     await reloadCurrentFolderQuietly();
+    return true;
   } catch (err) {
     toast.error("Could not rename the folder", { description: errText(err) });
+    return false;
   }
 }
 
-/** Deletion goes to the drive's trash: undoable there, so no confirmation. */
-export async function deleteFileAction(msgID: number, name: string): Promise<void> {
+/** Deletion goes to the drive's trash: recoverable until it is purged. */
+export async function deleteFileAction(msgID: number, name: string): Promise<boolean> {
   try {
     const result = await api.deleteFile(msgID);
-    if (!result.ok) throw new Error(opErrText(result));
-    toast.success(`Moved "${name}" to trash`);
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success(`Moved "${name}" to Trash`, {
+      description: "You can restore it from Account → Advanced settings → Trash.",
+    });
     await reloadCurrentFolderQuietly();
+    void loadStorageBreakdown();
+    return true;
   } catch (err) {
     toast.error("Could not delete the file", { description: errText(err) });
+    return false;
   }
 }
 
-export async function deleteFolderAction(folderID: string, name: string): Promise<void> {
+export async function deleteFolderAction(folderID: string, name: string): Promise<boolean> {
   try {
     const result = await api.deleteFolder(folderID);
-    if (!result.ok) throw new Error(opErrText(result));
-    toast.success(`Moved "${name}" to trash`);
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success(`Moved "${name}" to Trash`, {
+      description: "You can restore it from Account → Advanced settings → Trash.",
+    });
     await reloadCurrentFolderQuietly();
+    void loadStorageBreakdown();
+    return true;
   } catch (err) {
     toast.error("Could not delete the folder", { description: errText(err) });
+    return false;
   }
 }
 
-export async function downloadFileAction(file: FileMetaData): Promise<void> {
-  const channelID = getState().activeChannelId;
-  if (channelID <= 0) return;
-  const requestID = newRequestID();
+export async function moveItemAction(
+  kind: "file" | "folder",
+  id: string | number,
+  destParentID: string,
+  name: string,
+): Promise<boolean> {
+  try {
+    const result =
+      kind === "file"
+        ? await api.moveFile(Number(id), destParentID)
+        : await api.moveFolder(String(id), destParentID);
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success(`Moved "${name}"`);
+    await reloadCurrentFolderQuietly();
+    return true;
+  } catch (err) {
+    toast.error("Could not move the item", { description: errText(err) });
+    return false;
+  }
+}
+
+async function finishDownloadMove(
+  resultSavedPath: string,
+  resultJobID: string,
+  channelID: number,
+): Promise<{ savedPath: string; note: string }> {
+  let savedPath = resultSavedPath;
+  let note = "Saved to XepDrive's downloads.";
+  if (canSaveToDownloads()) {
+    try {
+      const location = savedPath ? await saveToDownloads(savedPath, resultJobID) : "";
+      if (!location) throw new Error("Downloads did not confirm a save location");
+      note = `Saved to ${location}`;
+      savedPath = "";
+      if (resultJobID) {
+        await api.discardResumableDownload(channelID, resultJobID).catch(() => {});
+        set({
+          resumableDownloads: getState().resumableDownloads.filter(
+            (job) => job.job_id !== resultJobID,
+          ),
+        });
+      }
+    } catch {
+      note = "Saved inside XepDrive, not in Downloads.";
+    }
+  } else if (savedPath) {
+    note = `Saved to ${savedPath}`;
+  }
+  return { savedPath, note };
+}
+
+async function runDownload(params: {
+  channelID: number;
+  name: string;
+  requestID: string;
+  jobID?: string;
+  file?: FileMetaData;
+  jobTotal?: number;
+  run: () => Promise<{ result: OperationResult; saved_path: string; job_id: string }>;
+}): Promise<void> {
+  const { channelID, name, requestID, jobID, file, run } = params;
   const recordID = `dl-${requestID}`;
-  const startedAt = Date.now();
   upsertTransfer({
     id: recordID,
     kind: "download",
-    name: file.name,
+    name,
     percent: 0,
     status: "active",
     message: "",
-    startedAt,
+    startedAt: Date.now(),
     finishedAt: 0,
     requestID,
     channelID,
+    jobID,
+    retryFile: file,
+    fileMsgID: file?.msg_id,
   });
-  rememberRecentFile(file, channelID);
-  toast.loading(`Downloading ${file.name}`, { id: recordID, duration: Infinity });
+  if (file) rememberRecentFile(file, channelID);
+  toast.loading(`Downloading ${name}`, { id: recordID, duration: Infinity });
   try {
-    // Drive-filesystem files carry their message id in both id slots.
-    const result = await api.downloadFile(channelID, file.msg_id, file.msg_id, requestID);
-    if (!result.result.ok) throw new Error(opErrText(result.result));
-
-    // Android writes downloads into the app's private sandbox, which no file
-    // manager can browse. Move the finished file into public Downloads before
-    // telling the user where it is; keep the sandbox path for Share if the
-    // move fails or the bridge is missing.
-    let savedPath = result.saved_path;
-    let note = "Saved to XepDrive's downloads.";
-    if (canSaveToDownloads()) {
-      try {
-        const location = savedPath ? await saveToDownloads(savedPath, result.job_id) : "";
-        if (!location) throw new Error("Downloads did not confirm a save location");
-        note = `Saved to ${location}`;
-        savedPath = "";
-        if (result.job_id) {
-          await api.discardResumableDownload(channelID, result.job_id).catch(() => {});
-          set({
-            resumableDownloads: getState().resumableDownloads.filter(
-              (job) => job.job_id !== result.job_id,
-            ),
-          });
-        }
-      } catch {
-        note = "Saved inside XepDrive, not in Downloads.";
-      }
-    }
-
+    const result = await run();
+    if (!result.result.ok) throw new Error(opMessage(result.result));
+    const { savedPath, note } = await finishDownloadMove(
+      result.saved_path,
+      result.job_id || jobID || "",
+      channelID,
+    );
     updateTransfer(recordID, {
       percent: 100,
       status: "done",
       finishedAt: Date.now(),
       message: note,
       savedPath: savedPath || undefined,
+      jobID: result.job_id || jobID,
     });
-    toast.update(recordID, {
-      title: `Downloaded ${file.name}`,
-      description: note,
-      type: "success",
-      duration: 8000,
-      action: savedPath
-        ? { label: "Share", onAction: () => void sharePath(savedPath) }
-        : undefined,
-    });
-
+    if (getState().prefs.notifyComplete) {
+      toast.update(recordID, {
+        title: `Downloaded ${name}`,
+        description: note,
+        type: "success",
+        duration: 8000,
+        action: savedPath
+          ? { label: "Share", onAction: () => void sharePath(savedPath) }
+          : undefined,
+      });
+    } else {
+      toast.dismiss(recordID);
+    }
+    void loadStorageBreakdown();
   } catch (err) {
     const current = findTransfer(recordID);
     if (current?.status === "canceled") {
       toast.dismiss(recordID);
       return;
     }
+    const message = errText(err);
     updateTransfer(recordID, {
       status: "error",
-      message: errText(err),
+      message,
       finishedAt: Date.now(),
     });
-    toast.update(recordID, {
-      title: "Download failed",
-      description: errText(err),
-      type: "error",
-      duration: Infinity,
-    });
+    if (getState().prefs.notifyErrors) {
+      toast.update(recordID, {
+        title: "Download failed",
+        description: message,
+        type: "error",
+        duration: Infinity,
+        action: {
+          label: "Retry",
+          onAction: () => {
+            const current = findTransfer(recordID);
+            if (current) void retryTransferAction(current);
+          },
+        },
+      });
+    } else {
+      toast.dismiss(recordID);
+    }
   }
+}
+
+export async function downloadFileAction(
+  file: FileMetaData,
+  channelID = getState().activeChannelId,
+): Promise<void> {
+  if (channelID <= 0) return;
+  const requestID = newRequestID();
+  await runDownload({
+    channelID,
+    name: file.name,
+    requestID,
+    file,
+    run: () => api.downloadFile(channelID, file.msg_id, file.msg_id, requestID),
+  });
+}
+
+export async function downloadFolderAction(folder: Folder): Promise<void> {
+  const channelID = getState().activeChannelId;
+  if (channelID <= 0) return;
+  const requestID = newRequestID();
+  const recordID = `dl-${requestID}`;
+  upsertTransfer({
+    id: recordID,
+    kind: "download",
+    name: `${folder.name} (folder)`,
+    percent: 0,
+    status: "active",
+    message: "",
+    startedAt: Date.now(),
+    finishedAt: 0,
+    requestID,
+    channelID,
+    parentID: folder.id,
+  });
+  toast.loading(`Downloading ${folder.name}`, { id: recordID, duration: Infinity });
+  try {
+    const result = await api.downloadFolder(channelID, folder.id, requestID);
+    if (!result.result.ok) throw new Error(opMessage(result.result));
+    const note = result.saved_path ? `Saved to ${result.saved_path}` : "Folder downloaded.";
+    updateTransfer(recordID, {
+      percent: 100,
+      status: "done",
+      finishedAt: Date.now(),
+      message: note,
+      savedPath: result.saved_path || undefined,
+    });
+    if (getState().prefs.notifyComplete) {
+      toast.update(recordID, {
+        title: `Downloaded ${folder.name}`,
+        description: note,
+        type: "success",
+        duration: 8000,
+        action: result.saved_path
+          ? { label: "Share", onAction: () => void sharePath(result.saved_path) }
+          : undefined,
+      });
+    } else {
+      toast.dismiss(recordID);
+    }
+  } catch (err) {
+    const current = findTransfer(recordID);
+    if (current?.status === "canceled") {
+      toast.dismiss(recordID);
+      return;
+    }
+    const message = errText(err);
+    updateTransfer(recordID, {
+      status: "error",
+      message,
+      finishedAt: Date.now(),
+    });
+    if (getState().prefs.notifyErrors) {
+      toast.update(recordID, {
+        title: "Download failed",
+        description: message,
+        type: "error",
+        duration: Infinity,
+      });
+    } else {
+      toast.dismiss(recordID);
+    }
+  }
+}
+
+/** Upload a set of local paths to the active drive's current folder. */
+export async function uploadPathsAction(paths: string[]): Promise<void> {
+  if (!paths || paths.length === 0) return;
+  const parentID = currentParentId();
+  const channelID = getState().activeChannelId;
+  if (channelID <= 0) {
+    toast.error("Create or open a drive before uploading");
+    return;
+  }
+  try {
+    const result = await api.uploadToDriveFS(paths, paths.map(() => parentID), false);
+    if (!result.result.ok) throw new Error(opMessage(result.result));
+    if (result.failures && result.failures.length > 0) {
+      const failure = result.failures[0];
+      toast.error("Some files could not be uploaded", {
+        description: errText(failure.message || failure.code),
+      });
+    }
+  } catch (err) {
+    toast.error("Upload failed", { description: errText(err) });
+  }
+  if (getState().activeChannelId === channelID && currentParentId() === parentID) {
+    await reloadCurrentFolderQuietly();
+  }
+  void loadStorageBreakdown();
 }
 
 export async function pickAndUpload(): Promise<void> {
@@ -689,26 +1178,13 @@ export async function pickAndUpload(): Promise<void> {
     return;
   }
   if (!paths || paths.length === 0) return;
-  const parentID = currentParentId();
-  const channelID = getState().activeChannelId;
-  if (channelID <= 0) return;
-  try {
-    const result = await api.uploadToDriveFS(paths, paths.map(() => parentID), false);
-    // Per-file progress and failures arrive as events; only aggregate
-    // rejections land here.
-    if (!result.result.ok) throw new Error(opErrText(result.result));
-  } catch (err) {
-    toast.error("Upload failed", { description: errText(err) });
-  }
-  if (getState().activeChannelId === channelID && currentParentId() === parentID) {
-    await reloadCurrentFolderQuietly();
-  }
+  await uploadPathsAction(paths);
 }
 
 export async function sharePath(path: string): Promise<void> {
   try {
     const result = await api.shareFile(path);
-    if (!result.ok) throw new Error(opErrText(result));
+    if (!result.ok) throw new Error(opMessage(result));
   } catch (err) {
     toast.error("Could not share the file", { description: errText(err) });
   }
@@ -721,8 +1197,82 @@ export async function logoutAction(mode: LogoutMode): Promise<void> {
     toast.error("Could not log out", { description: errText(err) });
     return;
   }
+  if (mode === "full") {
+    try {
+      window.localStorage.removeItem("xepdrive.preferences.v1");
+      window.localStorage.removeItem("xepdrive.recentFiles");
+    } catch {
+      // Storage may be unavailable; the backend data is already cleared.
+    }
+  }
   // A fresh load runs the auth gate again and lands on the phone screen.
   window.location.reload();
+}
+
+// --- trash -------------------------------------------------------------------
+
+export async function loadTrash(): Promise<void> {
+  const channelID = getState().activeChannelId;
+  set({ trashLoading: true, trashError: "" });
+  try {
+    const entries = await api.listTrash();
+    if (getState().activeChannelId !== channelID) {
+      set({ trashLoading: false });
+      return;
+    }
+    set({ trash: entries, trashLoading: false });
+  } catch (err) {
+    if (getState().activeChannelId !== channelID) {
+      set({ trashLoading: false });
+      return;
+    }
+    set({ trashLoading: false, trashError: errText(err) });
+  }
+}
+
+export async function restoreTrashAction(entry: TrashEntry): Promise<boolean> {
+  const channelID = getState().activeChannelId;
+  if (channelID <= 0) return false;
+  try {
+    const result = await api.restoreFromTrash(channelID, entry.object_id);
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success(`Restored "${entry.name}"`);
+    await loadTrash();
+    await loadFolder(currentParentId());
+    void loadStorageBreakdown();
+    return true;
+  } catch (err) {
+    toast.error("Could not restore the item", { description: errText(err) });
+    return false;
+  }
+}
+
+export async function deleteTrashPermanentlyAction(entry: TrashEntry): Promise<boolean> {
+  try {
+    const result = await api.deleteFromTrashPermanently(entry.object_id);
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success(`Permanently deleted "${entry.name}"`);
+    await loadTrash();
+    void loadStorageBreakdown();
+    return true;
+  } catch (err) {
+    toast.error("Could not permanently delete the item", { description: errText(err) });
+    return false;
+  }
+}
+
+export async function emptyTrashAction(): Promise<boolean> {
+  try {
+    const result = await api.emptyTrash();
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success("Trash emptied");
+    await loadTrash();
+    void loadStorageBreakdown();
+    return true;
+  } catch (err) {
+    toast.error("Could not empty the trash", { description: errText(err) });
+    return false;
+  }
 }
 
 // --- transfers ---------------------------------------------------------------
@@ -757,7 +1307,7 @@ export async function cancelTransferAction(id: string): Promise<void> {
     if (record.jobID) {
       if (record.kind === "upload") {
         const result = await api.cancelResumableUpload(record.jobID);
-        if (!result.ok) throw new Error(opErrText(result));
+        if (!result.ok) throw new Error(opMessage(result));
         set({
           resumableUploads: getState().resumableUploads.filter(
             (job) => job.job_id !== record.jobID,
@@ -766,7 +1316,7 @@ export async function cancelTransferAction(id: string): Promise<void> {
       } else {
         const channelID = record.channelID ?? getState().activeChannelId;
         const result = await api.discardResumableDownload(channelID, record.jobID);
-        if (!result.ok) throw new Error(opErrText(result));
+        if (!result.ok) throw new Error(opMessage(result));
         set({
           resumableDownloads: getState().resumableDownloads.filter(
             (job) => job.job_id !== record.jobID,
@@ -810,44 +1360,45 @@ export function clearFinishedTransfers(): void {
 
 export async function loadResumableTransfers(): Promise<void> {
   const channelID = getState().activeChannelId;
-  set({ resumableLoading: true });
+  set({ resumableLoading: true, resumableError: "" });
+  let uploads: ResumableUpload[] = [];
+  let downloads: ResumableDownload[] = [];
+  const errors: string[] = [];
   try {
-    const [uploads, downloads] = await Promise.all([
-      api
-        .listResumableUploads()
-        .catch(() => [] as ResumableUpload[])
-        .then((list) =>
-          channelID > 0
-            ? list.filter((job) => !job.channel_id || job.channel_id === channelID)
-            : list,
-        ),
-      channelID > 0
-        ? api
-            .listResumableDownloads(channelID)
-            .catch(
-              (): ResumableDownloadsResult => ({
-                result: { ok: false },
-                jobs: [],
-              }),
-            )
-            .then((result) => (result.result.ok ? (result.jobs ?? []) : []))
-        : Promise.resolve([]),
-    ]);
-    if (getState().activeChannelId !== channelID) return;
-    set({
-      resumableUploads: uploads,
-      resumableDownloads: downloads,
-      resumableLoading: false,
-    });
-  } catch {
-    set({ resumableLoading: false });
+    const result = await api.listResumableUploads();
+    uploads =
+      channelID > 0 ? result.filter((job) => !job.channel_id || job.channel_id === channelID) : result;
+  } catch (err) {
+    errors.push(`Uploads: ${errText(err)}`);
   }
+  if (channelID > 0) {
+    try {
+      const result = await api.listResumableDownloads(channelID);
+      if (result.result.ok) {
+        downloads = result.jobs ?? [];
+      } else {
+        errors.push(`Downloads: ${opErrText(result.result) || "Could not load saved downloads."}`);
+      }
+    } catch (err) {
+      errors.push(`Downloads: ${errText(err)}`);
+    }
+  }
+  if (getState().activeChannelId !== channelID) {
+    set({ resumableLoading: false });
+    return;
+  }
+  set({
+    resumableUploads: uploads,
+    resumableDownloads: downloads,
+    resumableLoading: false,
+    resumableError: errors.join(" "),
+  });
 }
 
 export async function cancelResumableUploadAction(job: ResumableUpload): Promise<void> {
   try {
     const result = await api.cancelResumableUpload(job.job_id);
-    if (!result.ok) throw new Error(opErrText(result));
+    if (!result.ok) throw new Error(opMessage(result));
     set({
       resumableUploads: getState().resumableUploads.filter((item) => item.job_id !== job.job_id),
     });
@@ -857,20 +1408,91 @@ export async function cancelResumableUploadAction(job: ResumableUpload): Promise
   }
 }
 
+export async function pauseResumableUploadAction(job: ResumableUpload): Promise<void> {
+  try {
+    const result = await api.pauseResumableUpload(job.job_id);
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success("Upload paused");
+    await loadResumableTransfers();
+  } catch (err) {
+    toast.error("Could not pause the upload", { description: errText(err) });
+  }
+}
+
+export async function resumeResumableUploadAction(job: ResumableUpload): Promise<void> {
+  try {
+    const result = await api.resumeResumableUpload(job.job_id, "");
+    if (!result.result.ok) throw new Error(opMessage(result.result));
+    toast.success(`Resumed ${job.name}`);
+    await loadResumableTransfers();
+    await reloadCurrentFolderQuietly();
+    void loadStorageBreakdown();
+  } catch (err) {
+    toast.error("Could not resume the upload", { description: errText(err) });
+  }
+}
+
 export async function discardResumableDownloadAction(
   channelID: number,
   jobID: string,
 ): Promise<void> {
   try {
     const result = await api.discardResumableDownload(channelID, jobID);
-    if (!result.ok) throw new Error(opErrText(result));
+    if (!result.ok) throw new Error(opMessage(result));
     set({
       resumableDownloads: getState().resumableDownloads.filter((item) => item.job_id !== jobID),
     });
-    toast.success("Download discarded");
+    toast.success("Download canceled");
   } catch (err) {
     toast.error("Could not cancel the download", { description: errText(err) });
   }
+}
+
+export async function pauseResumableDownloadAction(job: ResumableDownload): Promise<void> {
+  const channelID = job.channel_id || getState().activeChannelId;
+  try {
+    const result = await api.pauseResumableDownload(channelID, job.job_id);
+    if (!result.ok) throw new Error(opMessage(result));
+    toast.success("Download paused");
+    await loadResumableTransfers();
+  } catch (err) {
+    toast.error("Could not pause the download", { description: errText(err) });
+  }
+}
+
+export async function resumeResumableDownloadAction(job: ResumableDownload): Promise<void> {
+  const channelID = job.channel_id || getState().activeChannelId;
+  if (channelID <= 0) return;
+  const requestID = newRequestID();
+  const file: FileMetaData = {
+    name: job.name,
+    size: job.total_bytes,
+    msg_id: job.logical_msg_id,
+    parent_id: "",
+    upload_time: 0,
+    uploader_id: 0,
+  };
+  await runDownload({
+    channelID,
+    name: job.name,
+    requestID,
+    jobID: job.job_id,
+    file,
+    jobTotal: job.total_bytes,
+    run: () => api.resumeDownload(channelID, job.job_id, requestID),
+  });
+}
+
+/** Retry a failed download from Home's Transfers section, when we have a file ref. */
+export async function retryTransferAction(record: TransferRecord): Promise<void> {
+  if (record.status !== "error") return;
+  if (record.kind === "download" && record.retryFile) {
+    await downloadFileAction(record.retryFile, record.channelID ?? getState().activeChannelId);
+    return;
+  }
+  toast.info("Start this upload again from Home to retry it", {
+    description: "Non-resumable uploads do not keep a reusable local copy.",
+  });
 }
 
 // --- event stream --------------------------------------------------------------
@@ -926,6 +1548,11 @@ export function connectAppEvents(): () => void {
         description: `${value}%`,
       });
     }),
+    onRuntimeEvent("upload_accepted", (id) => {
+      const key = `upload-${String(id)}`;
+      updateTransfer(key, { percent: 100, message: "Saving to drive index…" });
+      toast.update(key, { description: "Saving to drive index…" });
+    }),
     onRuntimeEvent("upload_complete", (id, name) => {
       const key = `upload-${String(id)}`;
       updateTransfer(key, {
@@ -933,13 +1560,18 @@ export function connectAppEvents(): () => void {
         status: "done",
         finishedAt: Date.now(),
       });
-      toast.update(key, {
-        title: `Uploaded ${String(name ?? "file")}`,
-        description: "",
-        type: "success",
-        duration: 4000,
-      });
+      if (getState().prefs.notifyComplete) {
+        toast.update(key, {
+          title: `Uploaded ${String(name ?? "file")}`,
+          description: "",
+          type: "success",
+          duration: 4000,
+        });
+      } else {
+        toast.dismiss(key);
+      }
       void reloadCurrentFolderQuietly();
+      void loadStorageBreakdown();
     }),
     onRuntimeEvent("upload_error", (id, name, message) => {
       const key = `upload-${String(id)}`;
@@ -948,17 +1580,22 @@ export function connectAppEvents(): () => void {
         toast.dismiss(key);
         return;
       }
+      const friendly = errText(message || "Upload failed");
       updateTransfer(key, {
         status: "error",
-        message: String(message ?? ""),
+        message: friendly,
         finishedAt: Date.now(),
       });
-      toast.update(key, {
-        title: `Upload failed: ${String(name ?? "file")}`,
-        description: String(message ?? ""),
-        type: "error",
-        duration: Infinity,
-      });
+      if (getState().prefs.notifyErrors) {
+        toast.update(key, {
+          title: `Upload failed: ${String(name ?? "file")}`,
+          description: friendly,
+          type: "error",
+          duration: Infinity,
+        });
+      } else {
+        toast.dismiss(key);
+      }
     }),
     onRuntimeEvent("download_progress", (percent, requestId) => {
       const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
@@ -970,6 +1607,47 @@ export function connectAppEvents(): () => void {
         description: `${value}%`,
       });
     }),
+    onRuntimeEvent("resumable_upload_changed", (updated) => {
+      const job = updated as ResumableUpload | null | undefined;
+      if (!job || typeof job !== "object" || !job.job_id) return;
+      const activeChannelId = getState().activeChannelId;
+      if (job.channel_id && activeChannelId > 0 && job.channel_id !== activeChannelId) return;
+      const existing = getState().resumableUploads;
+      const found = existing.some((item) => item.job_id === job.job_id);
+      set({
+        resumableUploads: found
+          ? existing.map((item) => (item.job_id === job.job_id ? { ...item, ...job } : item))
+          : [job, ...existing],
+      });
+    }),
+    onRuntimeEvent("download_resume_progress", (jobID, verified, total) => {
+      const key = String(jobID ?? "");
+      if (!key) return;
+      const verifiedBytes = Math.max(0, Number(verified) || 0);
+      const totalBytes = Math.max(0, Number(total) || 0);
+      const percent =
+        totalBytes > 0 ? Math.max(0, Math.min(100, Math.round((verifiedBytes / totalBytes) * 100))) : 0;
+      const active = getState().transfers.find(
+        (record) => record.status === "active" && record.jobID === key,
+      );
+      if (active) {
+        updateTransfer(active.id, { percent });
+        toast.update(active.id, { description: `${percent}%` });
+      }
+      const jobs = getState().resumableDownloads;
+      if (jobs.some((job) => job.job_id === key)) {
+        set({
+          resumableDownloads: jobs.map((job) =>
+            job.job_id === key
+              ? {
+                  ...job,
+                  verified_bytes: Math.min(verifiedBytes, job.total_bytes || totalBytes || verifiedBytes),
+                }
+              : job,
+          ),
+        });
+      }
+    }),
   ];
   let connected = true;
   return () => {
@@ -978,3 +1656,6 @@ export function connectAppEvents(): () => void {
     for (const disconnect of disconnectors) disconnect();
   };
 }
+
+// Re-export a few helpers that screens used to import from format directly.
+export { formatBytes };

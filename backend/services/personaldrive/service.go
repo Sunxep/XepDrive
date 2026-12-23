@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"TDrive/backend/auth"
 	"TDrive/backend/projection"
@@ -178,6 +179,21 @@ func (s *Service) Select(ctx context.Context, channelID int64) error {
 // creation is retained in memory until local recovery commits, so a retry
 // after a sync/config failure adopts it instead of creating a duplicate.
 func (s *Service) Create(ctx context.Context) error {
+	return s.CreateNamed(ctx, defaultChannelTitle)
+}
+
+// CreateNamed creates the personal broadcast channel with a user-supplied
+// title. A remote creation is kept in memory until local recovery commits, so
+// retrying after a local failure adopts the same channel instead of creating a
+// duplicate.
+func (s *Service) CreateNamed(ctx context.Context, title string) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return fmt.Errorf("personaldrive: title is required")
+	}
+	if utf8.RuneCountInString(title) > 128 {
+		return fmt.Errorf("personaldrive: title must be at most 128 characters")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -192,7 +208,7 @@ func (s *Service) Create(ctx context.Context) error {
 		return errTelegramUnavailable
 	}
 	if s.pendingCreated == nil {
-		created, err := s.telegram.CreateBroadcastChannel(ctx, defaultChannelTitle, defaultChannelAbout)
+		created, err := s.telegram.CreateBroadcastChannel(ctx, title, defaultChannelAbout)
 		if err != nil {
 			return fmt.Errorf("personaldrive: create channel: %w", err)
 		}

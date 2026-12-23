@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"TDrive/backend/projection"
 	"TDrive/backend/tgclient"
@@ -324,6 +325,74 @@ func (s *Service) HideJoinRequest(ctx context.Context, channelID, userID int64, 
 		}
 		return tg.HideJoinRequest(ctx, peer, userID, accessHash, approved)
 	})
+}
+
+// RenameDrive renames a channel on Telegram and updates the local projection.
+// The Telegram call succeeds first so the local title never claims a rename
+// that did not happen.
+func (s *Service) RenameDrive(ctx context.Context, channelID int64, title string) (projection.Channel, error) {
+	if err := s.ready(); err != nil {
+		return projection.Channel{}, err
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return projection.Channel{}, fmt.Errorf("title required")
+	}
+	if utf8.RuneCountInString(title) > 128 {
+		return projection.Channel{}, fmt.Errorf("title must be at most 128 characters")
+	}
+	c, err := projection.GetChannel(s.DB, channelID)
+	if err != nil {
+		return projection.Channel{}, err
+	}
+	tg, err := s.telegram()
+	if err != nil {
+		return projection.Channel{}, err
+	}
+	err = s.withInputPeerForChannel(ctx, channelID, func(peer tgclient.InputPeer) error {
+		return tg.EditChannelTitle(ctx, peer, title)
+	})
+	if err != nil {
+		return projection.Channel{}, err
+	}
+	if err := projection.UpdateChannelTitle(s.DB, channelID, title); err != nil {
+		return projection.Channel{}, err
+	}
+	c.Title = title
+	return c, nil
+}
+
+// RemoveSharedDrive deletes only the local registration and projection for a
+// shared drive. Telegram membership and channel content stay untouched.
+func (s *Service) RemoveSharedDrive(ctx context.Context, channelID int64) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if channelID == 0 {
+		return fmt.Errorf("channel id required")
+	}
+	c, err := projection.GetChannel(s.DB, channelID)
+	if err != nil {
+		return err
+	}
+	if c.Kind != projection.KindShared {
+		return fmt.Errorf("only shared drives can be removed locally")
+	}
+	if err := projection.DeleteChannel(s.DB, channelID); err != nil {
+		return err
+	}
+	if s.active() == channelID {
+		rows, err := projection.ListChannels(s.DB)
+		if err == nil {
+			for _, r := range rows {
+				if r.Kind == projection.KindPersonal {
+					s.setActive(r.ChannelID)
+					break
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) LeaveSharedDrive(ctx context.Context, channelID int64) error {

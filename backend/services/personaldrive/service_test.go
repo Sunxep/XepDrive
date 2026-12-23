@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -26,6 +27,8 @@ type fakeTelegram struct {
 	createErr    error
 	listCalls    int
 	createCalls  int
+	createTitle  string
+	createAbout  string
 }
 
 func (f *fakeTelegram) ListOwnedBroadcastChannels(context.Context) ([]tgclient.OwnedBroadcastChannel, error) {
@@ -40,10 +43,12 @@ func (f *fakeTelegram) ListOwnedBroadcastChannels(context.Context) ([]tgclient.O
 	return out, nil
 }
 
-func (f *fakeTelegram) CreateBroadcastChannel(context.Context, string, string) (tgclient.OwnedBroadcastChannel, error) {
+func (f *fakeTelegram) CreateBroadcastChannel(_ context.Context, title, about string) (tgclient.OwnedBroadcastChannel, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.createCalls++
+	f.createTitle = title
+	f.createAbout = about
 	return f.createResult, f.createErr
 }
 
@@ -745,5 +750,83 @@ func TestSelectRecoversRemoteTreeWithoutTelegramWrites(t *testing.T) {
 	if len(telegram.SentControls()) != 0 || len(telegram.SentFiles()) != 0 || len(telegram.DeletedBatches()) != 0 {
 		t.Fatalf("recovery wrote to Telegram: controls=%d files=%d deletes=%d",
 			len(telegram.SentControls()), len(telegram.SentFiles()), len(telegram.DeletedBatches()))
+	}
+}
+
+func TestCreateNamedCreatesChannelWithRequestedTitle(t *testing.T) {
+	telegram := &fakeTelegram{createResult: tgclient.OwnedBroadcastChannel{
+		ID: 5101, AccessHash: 9101, Title: "My New XepDrive", CreatedAt: 500,
+	}}
+	var saved, active int64
+	db := newServiceDB(t)
+	service := NewService(Config{
+		DB:         db,
+		Telegram:   telegram,
+		Sync:       &fakeAuthoritativeSync{},
+		LoadConfig: func() (int64, error) { return saved, nil },
+		SaveConfig: func(id int64) error { saved = id; return nil },
+		SetActive:  func(id int64) { active = id },
+	})
+
+	if err := service.CreateNamed(context.Background(), "  My New XepDrive  "); err != nil {
+		t.Fatalf("CreateNamed: %v", err)
+	}
+	if telegram.createTitle != "My New XepDrive" {
+		t.Fatalf("create title = %q, want My New XepDrive", telegram.createTitle)
+	}
+	if telegram.createAbout == "" {
+		t.Fatal("create about was empty")
+	}
+	if saved != 5101 || active != 5101 {
+		t.Fatalf("saved=%d active=%d, want 5101", saved, active)
+	}
+	stored, err := projection.GetChannel(db, 5101)
+	if err != nil || stored.Title != "My New XepDrive" || stored.Kind != projection.KindPersonal {
+		t.Fatalf("stored channel = %+v, err=%v", stored, err)
+	}
+}
+
+func TestCreateNamedValidatesTitleBeforeCallingTelegram(t *testing.T) {
+	telegram := &fakeTelegram{createResult: tgclient.OwnedBroadcastChannel{ID: 9, AccessHash: 9}}
+	service := NewService(Config{
+		DB:         newServiceDB(t),
+		Telegram:   telegram,
+		LoadConfig: func() (int64, error) { return 0, nil },
+	})
+	for _, title := range []string{"", "   ", strings.Repeat("a", 129)} {
+		if err := service.CreateNamed(context.Background(), title); err == nil {
+			t.Fatalf("CreateNamed(%q) succeeded, want validation error", title)
+		}
+	}
+	if _, creates := telegram.counts(); creates != 0 {
+		t.Fatalf("create calls = %d, want 0 for invalid titles", creates)
+	}
+}
+
+func TestCreateNamedRetriesPendingChannelWithoutDuplicating(t *testing.T) {
+	telegram := &fakeTelegram{createResult: tgclient.OwnedBroadcastChannel{
+		ID: 5201, AccessHash: 9201, Title: "Retry Me", CreatedAt: 500,
+	}}
+	syncer := &fakeAuthoritativeSync{errors: []error{errors.New("first sync failed"), nil}}
+	var saved, active int64
+	service := NewService(Config{
+		DB:         newServiceDB(t),
+		Telegram:   telegram,
+		Sync:       syncer,
+		LoadConfig: func() (int64, error) { return saved, nil },
+		SaveConfig: func(id int64) error { saved = id; return nil },
+		SetActive:  func(id int64) { active = id },
+	})
+	if err := service.CreateNamed(context.Background(), "Retry Me"); err == nil {
+		t.Fatal("first CreateNamed succeeded, want sync failure")
+	}
+	if err := service.CreateNamed(context.Background(), "Retry Me"); err != nil {
+		t.Fatalf("second CreateNamed: %v", err)
+	}
+	if _, creates := telegram.counts(); creates != 1 {
+		t.Fatalf("create calls = %d, want 1", creates)
+	}
+	if saved != 5201 || active != 5201 {
+		t.Fatalf("saved=%d active=%d, want 5201", saved, active)
 	}
 }

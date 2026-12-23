@@ -28,7 +28,7 @@ func Run(assets fs.FS, version string) error {
 	app := NewApp(version)
 
 	wailsApp := application.New(application.Options{
-		Name: "TDrive",
+		Name: "XepDrive",
 		// The default About panel reads Name/Description/Icon (there is no
 		// v2-style mac.AboutInfo any more), so the version lives here.
 		Description: "Version " + version + "\nTelegram-backed desktop drive.",
@@ -39,16 +39,16 @@ func Run(assets fs.FS, version string) error {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
-		// Match the window BackgroundColour below so the phone shows the TDrive
-		// Vault backdrop, not a white flash, before the WebView paints.
+		// Match the window BackgroundColour below so the phone shows the
+		// XepDrive charcoal backdrop, not a white flash, before the WebView paints.
 		IOS: application.IOSOptions{
 			EnableInlineMediaPlayback: true,
 			DisableBounce:             true,
-			BackgroundColour:          application.NewRGB(14, 23, 28),
+			BackgroundColour:          application.NewRGB(7, 7, 8),
 		},
 		Android: application.AndroidOptions{
 			DisableOverscroll: true,
-			BackgroundColour:  application.NewRGB(14, 23, 28),
+			BackgroundColour:  application.NewRGB(7, 7, 8),
 		},
 	})
 	app.wails = wailsApp
@@ -60,15 +60,15 @@ func Run(assets fs.FS, version string) error {
 	}
 
 	window := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "TDrive",
+		Title:     "XepDrive",
 		Width:     1024,
 		Height:    768,
 		MinWidth:  800,
 		MinHeight: 600,
-		// Match the no-preference TDrive Vault canvas during native window
-		// creation. The frontend synchronises this backdrop to the resolved
-		// light/dark palette as soon as the runtime is ready.
-		BackgroundColour: application.NewRGB(14, 23, 28),
+		// Match the XepDrive dark canvas during native window creation. The
+		// frontend synchronises this backdrop to the resolved light/dark
+		// palette as soon as the runtime is ready.
+		BackgroundColour: application.NewRGB(7, 7, 8),
 		// Native file drop: dropped folders and files arrive as absolute paths,
 		// which is the only way to accept a mixed files+folders selection (the
 		// OS open dialogs cannot). Drop zones opt in via data-file-drop-target.

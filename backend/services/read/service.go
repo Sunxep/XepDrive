@@ -106,6 +106,45 @@ func (s *Service) StorageUsed(channelID int64) (int64, error) {
 	return projection.StorageUsed(s.DB, channelID)
 }
 
+// FolderPath returns the live folder chain from the drive root down to and
+// including folderID. An empty folderID or a broken chain yields an empty path.
+func (s *Service) FolderPath(channelID int64, folderID string) ([]Folder, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	folderID = strings.TrimSpace(folderID)
+	if channelID == 0 || folderID == "" || folderID == projection.RootParent {
+		return []Folder{}, nil
+	}
+	chain := make([]Folder, 0, 8)
+	visited := make(map[string]bool)
+	for cur := folderID; cur != "" && cur != projection.RootParent && !visited[cur]; {
+		visited[cur] = true
+		f, found, err := projection.FolderByID(s.DB, channelID, cur)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			break
+		}
+		chain = append(chain, Folder{ID: f.ID, Name: f.Name, ParentID: f.ParentID, Revision: f.Revision})
+		cur = strings.TrimSpace(f.ParentID)
+	}
+	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
+		chain[i], chain[j] = chain[j], chain[i]
+	}
+	return chain, nil
+}
+
+// StorageBreakdown returns real projection-backed storage totals for the
+// active drive and every known drive.
+func (s *Service) StorageBreakdown(channelID int64) (projection.StorageBreakdown, error) {
+	if err := s.ready(); err != nil {
+		return projection.StorageBreakdown{}, err
+	}
+	return projection.StorageBreakdownSummary(s.DB, channelID)
+}
+
 func (s *Service) FolderContents(channelID int64, parentID string) (FileSystem, error) {
 	return s.FolderContentsContext(context.Background(), channelID, parentID)
 }

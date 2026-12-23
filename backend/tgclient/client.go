@@ -312,6 +312,8 @@ type Client interface {
 	ListOwnedBroadcastChannels(ctx context.Context) ([]OwnedBroadcastChannel, error)
 	ListJoinedBroadcastChannels(ctx context.Context) ([]JoinedBroadcastChannel, error)
 	CreateBroadcastChannel(ctx context.Context, title, about string) (OwnedBroadcastChannel, error)
+	// EditChannelTitle renames an existing channel the account can manage.
+	EditChannelTitle(ctx context.Context, peer InputPeer, title string) error
 	CreateMegagroup(ctx context.Context, title, about string) (InputPeer, error)
 	ExportInviteLink(ctx context.Context, peer InputPeer, requestNeeded bool) (string, error)
 	CheckInvite(ctx context.Context, hash string) (InviteInfo, error)

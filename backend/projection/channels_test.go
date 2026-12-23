@@ -234,3 +234,23 @@ func TestSetChannelPtsRoundTripsThroughGetAndListChannels(t *testing.T) {
 		t.Fatalf("pts after tx = %d, want 999", got.Pts)
 	}
 }
+
+func TestUpdateChannelTitlePersistsRename(t *testing.T) {
+	db := newChannelsDB(t)
+	if err := InsertChannel(db, Channel{ChannelID: 4444, AccessHash: 1, Title: "Old", Kind: KindShared, PersonalBackfillDone: true}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := UpdateChannelTitle(db, 4444, "New"); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err := GetChannel(db, 4444)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Title != "New" {
+		t.Fatalf("title = %q, want New", got.Title)
+	}
+	if err := UpdateChannelTitle(db, 0, "Nope"); err == nil {
+		t.Fatal("expected error for zero channel id")
+	}
+}
