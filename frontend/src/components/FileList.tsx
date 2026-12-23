@@ -140,7 +140,7 @@ export default function FileList({
     return (
       <div className="flex flex-col gap-1 px-1 py-1" aria-busy="true" aria-label="Loading files">
         {[0, 1, 2, 3, 4].map((index) => (
-          <div key={index} className="flex animate-pulse items-center gap-3 px-1 py-2.5">
+          <div key={index} className="flex animate-pulse items-center gap-3 px-1 py-2.5 motion-reduce:animate-none">
             <span className="size-10 rounded-xl bg-white/[0.05]" />
             <span className="flex min-w-0 flex-1 flex-col gap-2">
               <span className="h-3.5 w-2/3 rounded bg-white/[0.06]" />
@@ -190,7 +190,7 @@ export default function FileList({
           <button
             type="button"
             onClick={() => onOpenFolder(folder)}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-1 py-2.5 text-left outline-none transition-colors hover:bg-white/[0.035] focus-visible:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-sky-400/60"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-1 py-2.5 text-left outline-none transition-colors hover:bg-white/[0.035] focus-visible:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-sky-400/60 active:bg-white/[0.06]"
           >
             <IconTile icon={Folder01Icon} tone="text-sky-300" />
             <span className="min-w-0 flex-1">
@@ -212,7 +212,12 @@ export default function FileList({
         const visual = fileVisual(file.name);
         return (
           <li key={`file-${file.msg_id}`} className="flex items-center gap-1 border-b border-white/[0.06] last:border-b-0">
-            <div className="flex min-w-0 flex-1 items-center gap-3 px-1 py-2.5">
+            <button
+              type="button"
+              onClick={() => onDownloadFile(file)}
+              aria-label={`Download ${file.name}`}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-1 py-2.5 text-left outline-none transition-colors hover:bg-white/[0.035] focus-visible:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-sky-400/60 active:bg-white/[0.06]"
+            >
               <IconTile icon={visual.icon} tone={visual.tone} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-medium text-white/95">
@@ -222,7 +227,7 @@ export default function FileList({
                   {fileMeta(file)}
                 </span>
               </span>
-            </div>
+            </button>
             <button
               type="button"
               aria-label={`Download ${file.name}`}

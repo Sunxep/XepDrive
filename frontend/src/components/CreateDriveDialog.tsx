@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GlassButton } from "@/components/liquid-glass";
 import { Checkbox } from "@/components/liquid-glass/controls/Checkbox";
 import {
@@ -33,6 +33,14 @@ export default function CreateDriveDialog({ open, onOpenChange }: Props) {
 
   const busy = app.driveBusy;
   const hasPersonal = app.channels.some((channel) => channel.kind === "personal");
+
+  useEffect(() => {
+    if (!open) {
+      setTitle("");
+      setRequireApproval(false);
+      setInviteLink("");
+    }
+  }, [open]);
 
   const close = () => {
     setTitle("");

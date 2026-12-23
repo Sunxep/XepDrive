@@ -23,16 +23,25 @@ import { useApp } from "@/state/store";
 
 type Props = {
   itemCount: number | null;
+  loading: boolean;
   onToggleSearch: () => void;
   onNewFolder: () => void;
 };
 
-export default function ActiveDriveHeader({ itemCount, onToggleSearch, onNewFolder }: Props) {
+export default function ActiveDriveHeader({
+  itemCount,
+  loading,
+  onToggleSearch,
+  onNewFolder,
+}: Props) {
   const app = useApp();
   const active = app.channels.find((c) => Number(c.id) === app.activeChannelId);
   const kindLabel = active ? (active.kind === "personal" ? "Personal" : "Shared") : "";
-  const countLabel =
-    itemCount === null ? (active ? "Loading…" : "") : `${itemCount} ${itemCount === 1 ? "item" : "items"}`;
+  const countLabel = loading
+    ? "Loading…"
+    : itemCount === null
+      ? "—"
+      : `${itemCount} ${itemCount === 1 ? "item" : "items"}`;
   const subtitle = active ? `${kindLabel} · ${countLabel}` : "No drive selected";
 
   const titleBlock = (
@@ -53,13 +62,10 @@ export default function ActiveDriveHeader({ itemCount, onToggleSearch, onNewFold
               <button
                 type="button"
                 aria-label="Switch drive"
-                className="flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+                className="flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-xl text-left outline-none transition-transform duration-150 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-sky-400/70 motion-reduce:transform-none"
               >
                 <span className="min-w-0">{titleBlock}</span>
-                <HugeiconsIcon
-                  icon={ArrowDown01Icon}
-                  className="mt-1 size-4 shrink-0 text-white/45"
-                />
+                <HugeiconsIcon icon={ArrowDown01Icon} className="mt-1 size-4 shrink-0 text-white/45" />
               </button>
             </GlassDropdownMenuTrigger>
             <GlassDropdownMenuContent align="start">
@@ -92,35 +98,35 @@ export default function ActiveDriveHeader({ itemCount, onToggleSearch, onNewFold
       </div>
 
       {active && (
-        <GlassButtonGroup aria-label="Home actions" size="md" className="shrink-0">
-          <GlassButtonGroupItem aria-label="Search files" onClick={onToggleSearch}>
-            <HugeiconsIcon icon={Search01Icon} />
-          </GlassButtonGroupItem>
-          <GlassButtonGroupItem aria-label="Refresh drive" onClick={() => void refreshActive()}>
-            <HugeiconsIcon icon={Refresh01Icon} />
-          </GlassButtonGroupItem>
-          <GlassDropdownMenu>
+        <GlassDropdownMenu>
+          <GlassButtonGroup aria-label="Home actions" size="md" className="shrink-0">
+            <GlassButtonGroupItem aria-label="Search files" onClick={onToggleSearch}>
+              <HugeiconsIcon icon={Search01Icon} />
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem aria-label="Refresh drive" onClick={() => void refreshActive()}>
+              <HugeiconsIcon icon={Refresh01Icon} />
+            </GlassButtonGroupItem>
             <GlassDropdownMenuTrigger asChild>
               <GlassButtonGroupItem aria-label="More actions">
                 <HugeiconsIcon icon={MoreHorizontalIcon} />
               </GlassButtonGroupItem>
             </GlassDropdownMenuTrigger>
-            <GlassDropdownMenuContent align="end">
-              <GlassDropdownMenuItem onSelect={onNewFolder}>
-                <HugeiconsIcon icon={Add01Icon} />
-                New folder
-              </GlassDropdownMenuItem>
-              <GlassDropdownMenuItem onSelect={() => setTab("drives")}>
-                <HugeiconsIcon icon={HardDriveIcon} />
-                Manage drives
-              </GlassDropdownMenuItem>
-              <GlassDropdownMenuItem onSelect={() => setTab("account")}>
-                <HugeiconsIcon icon={Settings01Icon} />
-                Account
-              </GlassDropdownMenuItem>
-            </GlassDropdownMenuContent>
-          </GlassDropdownMenu>
-        </GlassButtonGroup>
+          </GlassButtonGroup>
+          <GlassDropdownMenuContent align="end">
+            <GlassDropdownMenuItem onSelect={onNewFolder}>
+              <HugeiconsIcon icon={Add01Icon} />
+              New folder
+            </GlassDropdownMenuItem>
+            <GlassDropdownMenuItem onSelect={() => setTab("drives")}>
+              <HugeiconsIcon icon={HardDriveIcon} />
+              Manage drives
+            </GlassDropdownMenuItem>
+            <GlassDropdownMenuItem onSelect={() => setTab("account")}>
+              <HugeiconsIcon icon={Settings01Icon} />
+              Account
+            </GlassDropdownMenuItem>
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
       )}
     </div>
   );

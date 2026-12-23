@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -20,6 +20,7 @@ import {
 import CreateDriveDialog from "@/components/CreateDriveDialog";
 import DriveCard from "@/components/DriveCard";
 import { useBackHandler } from "@/lib/back";
+import { copyText } from "@/lib/clipboard";
 import { formatBytes, formatWhen } from "@/lib/format";
 import {
   checkPendingJoinAction,
@@ -52,15 +53,22 @@ export default function DrivesPage() {
     return true;
   });
 
+  // The pane stays mounted across tabs; close its dialogs when it is left.
+  useEffect(() => {
+    if (app.tab !== "drives") {
+      setCreateOpen(false);
+      setLeaving(null);
+    }
+  }, [app.tab]);
+
   const insets = app.safeArea;
   const busy = app.driveBusy;
 
   const copyInvite = async (channel: ChannelInfo) => {
     if (!channel.invite_link) return;
-    try {
-      await navigator.clipboard.writeText(channel.invite_link);
+    if (await copyText(channel.invite_link)) {
       toast.success("Invite link copied");
-    } catch {
+    } else {
       toast.error("Could not copy the invite link");
     }
   };

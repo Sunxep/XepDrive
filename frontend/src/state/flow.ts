@@ -4,6 +4,7 @@
 // changes here.
 
 import { toast } from "@/components/liquid-glass/glass-toast";
+import { canSaveToDownloads, saveToDownloads } from "@/lib/android-downloads";
 import { interceptBack } from "@/lib/back";
 import { api, type LogoutMode } from "@/lib/api";
 import { onRuntimeEvent } from "@/lib/events";
@@ -21,6 +22,21 @@ import type { ResumableUpload } from "../../bindings/TDrive/backend/services/fil
 
 function opErrText(result: OperationResult): string {
   return result.error?.message ?? "The operation failed.";
+}
+
+/** Request id echoed by download_progress events; works without secure-context UUIDs. */
+function newRequestID(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  if (c && typeof c.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    c.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** Telegram sometimes prefixes the cloud-password hint with "hint:"; strip it. */
@@ -580,7 +596,7 @@ export async function deleteFolderAction(folderID: string, name: string): Promis
 export async function downloadFileAction(file: FileMetaData): Promise<void> {
   const channelID = getState().activeChannelId;
   if (channelID <= 0) return;
-  const requestID = crypto.randomUUID();
+  const requestID = newRequestID();
   const recordID = `dl-${requestID}`;
   const startedAt = Date.now();
   upsertTransfer({
@@ -601,19 +617,49 @@ export async function downloadFileAction(file: FileMetaData): Promise<void> {
     // Drive-filesystem files carry their message id in both id slots.
     const result = await api.downloadFile(channelID, file.msg_id, file.msg_id, requestID);
     if (!result.result.ok) throw new Error(opErrText(result.result));
+
+    // Android writes downloads into the app's private sandbox, which no file
+    // manager can browse. Move the finished file into public Downloads before
+    // telling the user where it is; keep the sandbox path for Share if the
+    // move fails or the bridge is missing.
+    let savedPath = result.saved_path;
+    let note = "Saved to XepDrive's downloads.";
+    if (canSaveToDownloads()) {
+      try {
+        const location = savedPath ? await saveToDownloads(savedPath, result.job_id) : "";
+        if (!location) throw new Error("Downloads did not confirm a save location");
+        note = `Saved to ${location}`;
+        savedPath = "";
+        if (result.job_id) {
+          await api.discardResumableDownload(channelID, result.job_id).catch(() => {});
+          set({
+            resumableDownloads: getState().resumableDownloads.filter(
+              (job) => job.job_id !== result.job_id,
+            ),
+          });
+        }
+      } catch {
+        note = "Saved inside XepDrive, not in Downloads.";
+      }
+    }
+
     updateTransfer(recordID, {
       percent: 100,
       status: "done",
       finishedAt: Date.now(),
-      savedPath: result.saved_path,
+      message: note,
+      savedPath: savedPath || undefined,
     });
     toast.update(recordID, {
       title: `Downloaded ${file.name}`,
-      description: "Saved to XepDrive's downloads.",
+      description: note,
       type: "success",
       duration: 8000,
-      action: { label: "Share", onAction: () => void sharePath(result.saved_path) },
+      action: savedPath
+        ? { label: "Share", onAction: () => void sharePath(savedPath) }
+        : undefined,
     });
+
   } catch (err) {
     const current = findTransfer(recordID);
     if (current?.status === "canceled") {
@@ -917,6 +963,8 @@ export function connectAppEvents(): () => void {
     onRuntimeEvent("download_progress", (percent, requestId) => {
       const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
       const key = `dl-${String(requestId)}`;
+      const current = findTransfer(key);
+      if (!current || current.status !== "active") return;
       updateTransfer(key, { percent: value });
       toast.update(key, {
         description: `${value}%`,

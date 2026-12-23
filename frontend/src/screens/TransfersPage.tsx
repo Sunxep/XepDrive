@@ -42,8 +42,8 @@ function ProgressBar({ percent }: { percent: number }) {
       className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
     >
       <div
-        className="h-full rounded-full bg-gradient-to-r from-sky-400 to-teal-300 transition-[width] duration-300 ease-out"
-        style={{ width: `${value}%` }}
+        className="h-full origin-left rounded-full bg-gradient-to-r from-sky-400 to-teal-300 transition-transform duration-200 ease-out will-change-transform motion-reduce:transition-none"
+        style={{ transform: `scaleX(${value / 100})` }}
       />
     </div>
   );
@@ -63,7 +63,7 @@ function TransferRow({ record }: { record: TransferRecord }) {
   const meta = active
     ? `${isUpload ? "Uploading" : "Downloading"} · ${record.percent}%`
     : record.status === "done"
-      ? "Completed"
+      ? record.message || "Completed"
       : record.status === "canceled"
         ? "Canceled"
         : `Failed${record.message ? ` · ${record.message}` : ""}`;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowLeft01Icon,
@@ -96,6 +96,21 @@ export default function HomePage() {
     return true;
   });
 
+  // Close local overlays when the user moves to another tab so they never
+  // reappear over a different page (the tab panes stay mounted to keep state).
+  useEffect(() => {
+    if (app.tab !== "home") {
+      setSearchOpen(false);
+      setNewFolderOpen(false);
+      setRenaming(null);
+    }
+  }, [app.tab]);
+
+  // A folder change starts with a fresh filter.
+  useEffect(() => {
+    setQuery("");
+  }, [app.nav.length, app.nav[app.nav.length - 1]?.id]);
+
   const insets = app.safeArea;
   const active = app.activeChannelId > 0;
   const entries = app.entries;
@@ -139,6 +154,7 @@ export default function HomePage() {
       <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
         <ActiveDriveHeader
           itemCount={itemCount}
+          loading={app.entriesLoading}
           onToggleSearch={() => {
             setSearchOpen((open) => {
               if (open) setQuery("");

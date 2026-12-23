@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowRight01Icon,
@@ -51,6 +51,13 @@ export default function AccountPage() {
     setLogoutOpen(false);
     return true;
   });
+
+  useEffect(() => {
+    if (app.tab !== "account") {
+      setLogoutOpen(false);
+      setDeleteData(false);
+    }
+  }, [app.tab]);
 
   const insets = app.safeArea;
   const user = app.selfUser;
@@ -196,7 +203,10 @@ export default function AccountPage() {
       <GlassDialog
         open={logoutOpen}
         onOpenChange={(open) => {
-          if (!open) setLogoutOpen(false);
+          if (!open) {
+            setLogoutOpen(false);
+            setDeleteData(false);
+          }
         }}
       >
         <GlassDialogContent>
