@@ -81,7 +81,7 @@ func (s *Service) CreateSharedDrive(ctx context.Context, title string, requireAp
 	if err != nil {
 		return projection.Channel{}, err
 	}
-	peer, err := tg.CreateMegagroup(ctx, title, "TDrive shared drive")
+	peer, err := tg.CreateMegagroup(ctx, title, "XepDrive shared drive")
 	if err != nil {
 		return projection.Channel{}, err
 	}

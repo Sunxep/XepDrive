@@ -382,7 +382,7 @@ func (s *Service) uploadVisibleSource(ctx context.Context, uploadID int, source 
 		op.EncryptionVersion = 1
 	}
 	header := projection.Format(op)
-	caption := header + "\nTDrive: " + filename
+	caption := header + "\nXepDrive: " + filename
 
 	s.warnf("Starting upload: %s\n", filename)
 

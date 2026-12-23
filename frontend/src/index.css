@@ -1,8 +1,9 @@
 @import "tailwindcss";
 
 /*
- * XepDrive theme: a deep indigo/teal field so the clear glass has something
- * to bend. Controls are glass; panels and lists stay plain.
+ * XepDrive theme: deep navy and near-black with subtle blue and teal ambient
+ * gradients so the liquid glass has something to bend. Controls are glass;
+ * panels and lists stay plain.
  */
 html,
 body,
@@ -16,12 +17,13 @@ html {
 
 body {
   margin: 0;
+  overflow: hidden;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
   background:
-    radial-gradient(120% 90% at 15% 0%, #1e3a5f 0%, transparent 55%),
-    radial-gradient(100% 80% at 90% 100%, #0f3d3e 0%, transparent 50%),
-    linear-gradient(160deg, #0b1020 0%, #101828 100%);
+    radial-gradient(120% 80% at 12% -10%, rgba(37, 99, 235, 0.2) 0%, transparent 55%),
+    radial-gradient(100% 70% at 95% 110%, rgba(13, 148, 136, 0.17) 0%, transparent 55%),
+    linear-gradient(180deg, #070a12 0%, #0a0f1c 55%, #0a1017 100%);
   background-attachment: fixed;
   color: #e5e7eb;
   font-family:
@@ -30,4 +32,31 @@ body {
     "Segoe UI",
     Roboto,
     sans-serif;
+}
+
+button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.page-enter {
+  animation: page-enter 160ms ease-out;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: none;
+  }
 }

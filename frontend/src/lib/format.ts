@@ -10,21 +10,19 @@ export function formatBytes(n: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  const rounded = value.toFixed(1).replace(/\.0$/, "");
+  return `${rounded} ${units[unit]}`;
 }
 
 /** Telegram timestamps are seconds since the epoch. */
 export function formatWhen(unixSeconds: number): string {
   if (!Number.isFinite(unixSeconds) || unixSeconds <= 0) return "";
   const date = new Date(unixSeconds * 1000);
-  const now = new Date();
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return date.toLocaleDateString(
-    undefined,
-    sameYear
-      ? { month: "short", day: "numeric" }
-      : { year: "numeric", month: "short", day: "numeric" },
-  );
+  return date.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 }
 
 /**

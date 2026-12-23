@@ -5,15 +5,21 @@
 import {
   ActiveChannelID,
   CancelDownload,
+  CancelResumableUpload,
+  CancelUpload,
+  CancelUploadByID,
   CheckLoginStatus,
   CheckSystemStatus,
   CreateFolderForDrive,
   DeleteFile,
   DeleteFolder,
+  DiscardResumableDownload,
   DownloadFile,
   DownloadFolder,
   GetFolderContents,
   GetStorageUsed,
+  ListResumableDownloads,
+  ListResumableUploads,
   LoginPhoneNumber,
   Logout,
   Me,
@@ -32,23 +38,33 @@ import {
   WaitForBackendReady,
 } from "../../bindings/TDrive/internal/app/app";
 import {
+  CheckPendingJoin,
   CreatePersonalDrive,
+  CreateSharedDrive,
   DiscoverPersonalDrives,
+  JoinSharedDrive,
+  LeaveSharedDrive,
   ListChannels,
+  ListPendingJoins,
   PreparePersonalDrive,
+  RemovePendingJoin,
   SelectPersonalDrive,
 } from "../../bindings/TDrive/internal/app/driveservice";
 import { SafeAreaInsets } from "../../bindings/TDrive/internal/app/deviceservice";
 import type {
   ChannelInfo,
   DownloadResult,
+  JoinDriveResult,
   OperationResult,
   PersonalDriveCandidate,
   PersonalDriveSetupState,
+  PendingJoinInfo,
+  ResumableDownloadsResult,
   SelfUser,
   UploadResult,
 } from "../../bindings/TDrive/internal/app/models";
 import type { FileSystem } from "../../bindings/TDrive/backend/models";
+import type { ResumableUpload } from "../../bindings/TDrive/backend/services/file/models";
 
 export type LogoutMode = "soft" | "full";
 
@@ -76,6 +92,13 @@ export const api = {
     (await DiscoverPersonalDrives()) ?? [],
   selectPersonalDrive: (channelID: string) => SelectPersonalDrive(channelID),
   createPersonalDrive: () => CreatePersonalDrive(),
+  createSharedDrive: (title: string, requireApproval: boolean): Promise<ChannelInfo> =>
+    CreateSharedDrive(title, requireApproval),
+  joinSharedDrive: (inviteLink: string): Promise<JoinDriveResult> => JoinSharedDrive(inviteLink),
+  leaveSharedDrive: (channelID: number) => LeaveSharedDrive(channelID),
+  listPendingJoins: async (): Promise<PendingJoinInfo[]> => (await ListPendingJoins()) ?? [],
+  checkPendingJoin: (inviteHash: string): Promise<JoinDriveResult> => CheckPendingJoin(inviteHash),
+  removePendingJoin: (inviteHash: string) => RemovePendingJoin(inviteHash),
   getStorageUsed: (): Promise<number> => GetStorageUsed(),
 
   // Files
@@ -95,6 +118,8 @@ export const api = {
     parentIDs: string[],
     encrypt: boolean,
   ): Promise<UploadResult> => UploadToDriveFS(filePaths, parentIDs, encrypt),
+  cancelUpload: () => CancelUpload(),
+  cancelUploadByID: (uploadID: number) => CancelUploadByID(uploadID),
   downloadFile: (
     channelID: number,
     msgID: number,
@@ -108,6 +133,14 @@ export const api = {
   ): Promise<DownloadResult> => DownloadFolder(channelID, folderID, requestID),
   cancelDownload: () => CancelDownload(),
   shareFile: (path: string): Promise<OperationResult> => ShareFile(path),
+  listResumableUploads: async (): Promise<ResumableUpload[]> =>
+    (await ListResumableUploads()) ?? [],
+  listResumableDownloads: (channelID: number): Promise<ResumableDownloadsResult> =>
+    ListResumableDownloads(channelID),
+  cancelResumableUpload: (jobID: string): Promise<OperationResult> =>
+    CancelResumableUpload(jobID),
+  discardResumableDownload: (channelID: number, jobID: string): Promise<OperationResult> =>
+    DiscardResumableDownload(channelID, jobID),
 
   // Device
   safeAreaInsets: () => SafeAreaInsets(),

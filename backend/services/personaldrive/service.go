@@ -28,8 +28,9 @@ const (
 	StatusReady             = "ready"
 	StatusSelectionRequired = "selection_required"
 
-	defaultChannelTitle = "TDrive"
-	defaultChannelAbout = "TDrive personal storage"
+	defaultChannelTitle = "XepDrive"
+	defaultChannelAbout = "XepDrive personal storage"
+	legacyDefaultTitle  = "TDrive"
 	untitledChannel     = "Untitled channel"
 )
 
@@ -373,7 +374,9 @@ func displayTitle(title string) string {
 }
 
 func isDefaultTitle(title string) bool {
-	return strings.EqualFold(strings.TrimSpace(title), defaultChannelTitle)
+	trimmed := strings.TrimSpace(title)
+	return strings.EqualFold(trimmed, defaultChannelTitle) ||
+		strings.EqualFold(trimmed, legacyDefaultTitle)
 }
 
 // candidatesFromOwned de-duplicates and orders channels so the most likely
