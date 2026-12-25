@@ -81,8 +81,12 @@ export function updatePreferences(patch: Partial<Preferences>): void {
   set({ prefs: next });
 }
 
+let sortPrefSeq = 0;
+let drivesSeq = 0;
+
 /** Sorting is a browsing preference: keep local prefs and the backend copy in sync. */
 export function setSortPreference(patch: Partial<Pick<Preferences, "sortKey" | "sortDirection" | "foldersFirst">>): void {
+  sortPrefSeq += 1;
   const next: Preferences = { ...getState().prefs, ...patch };
   savePreferences(next);
   applyPreferencesToDocument(next);
@@ -234,30 +238,35 @@ export function retrySearch(): void {
   if (getState().searchScope === "drive") startDriveSearch(getState().searchQuery);
 }
 
-/** Navigate to the containing folder of a drive-wide search hit. */
-export async function revealSearchResult(result: SearchResult): Promise<void> {
-  const targetID = result.type === "folder" ? result.id : result.parent_id;
-  clearSearch();
+/**
+ * Resolve a live folder chain before navigating, so a deleted folder cannot
+ * leave Home with breadcrumbs that disagree with the folder being loaded.
+ */
+async function navigateToLocation(targetID: string, errorTitle: string): Promise<void> {
   try {
     const crumbs = await api.getFolderPath(targetID);
+    if (targetID && crumbs[crumbs.length - 1]?.id !== targetID) {
+      toast.error(errorTitle, { description: "That folder is no longer in this drive." });
+      return;
+    }
     const nav: NavCrumb[] = crumbs.map((crumb) => ({ id: crumb.id, name: crumb.name }));
     set({ tab: "home", nav, entries: null });
     await loadFolder(targetID);
   } catch (err) {
-    toast.error("Could not open that location", { description: errText(err) });
+    toast.error(errorTitle, { description: errText(err) });
   }
+}
+
+/** Navigate to the containing folder of a drive-wide search hit. */
+export async function revealSearchResult(result: SearchResult): Promise<void> {
+  const targetID = result.type === "folder" ? result.id : result.parent_id;
+  clearSearch();
+  await navigateToLocation(targetID, "Could not open that location");
 }
 
 /** Open a folder by id (used by search, move and recent navigation). */
 export async function openFolderLocation(folderID: string): Promise<void> {
-  try {
-    const crumbs = await api.getFolderPath(folderID);
-    const nav: NavCrumb[] = crumbs.map((crumb) => ({ id: crumb.id, name: crumb.name }));
-    set({ tab: "home", nav, entries: null });
-    await loadFolder(folderID);
-  } catch (err) {
-    toast.error("Could not open this folder", { description: errText(err) });
-  }
+  await navigateToLocation(folderID, "Could not open this folder");
 }
 
 // --- startup and auth -------------------------------------------------------
@@ -324,6 +333,7 @@ export async function openDashboard(error = ""): Promise<void> {
     searchLoading: false,
     searchError: "",
   });
+  const dashSeq = ++drivesSeq;
   const [channels, activeId, userId, storage] = await Promise.all([
     api.listChannels().catch(() => [] as ChannelInfo[]),
     api.activeChannelID().catch(() => 0),
@@ -331,6 +341,7 @@ export async function openDashboard(error = ""): Promise<void> {
     api.getStorageUsed().catch(() => 0),
   ]);
   const activeChannelId = normalizeActiveID(channels, Number(activeId) || 0);
+  if (dashSeq !== drivesSeq) return;
   set({
     channels,
     activeChannelId,
@@ -343,12 +354,20 @@ export async function openDashboard(error = ""): Promise<void> {
     .appVersion()
     .then((info) => set({ appVersion: info }))
     .catch(() => {});
+  const sortSeq = ++sortPrefSeq;
   void api
     .getFileSortPreference()
     .then((pref) => {
-      if (!pref) return;
+      if (!pref || sortSeq !== sortPrefSeq) return;
+      // The backend stores one "date" key for both Modified and Uploaded.
+      // Keep an explicit Uploaded choice when the backend cannot distinguish it.
+      const localKey = getState().prefs.sortKey;
       const key: Preferences["sortKey"] =
-        pref.key === "date" ? "modified" : (pref.key as Preferences["sortKey"]);
+        pref.key === "date"
+          ? localKey === "upload"
+            ? "upload"
+            : "modified"
+          : (pref.key as Preferences["sortKey"]);
       if (!["name", "size", "modified", "upload", "type"].includes(key)) return;
       const direction: Preferences["sortDirection"] = pref.direction === "desc" ? "desc" : "asc";
       const prefs: Preferences = { ...getState().prefs, sortKey: key, sortDirection: direction };
@@ -403,6 +422,7 @@ function normalizeActiveID(channels: ChannelInfo[], activeID: number): number {
 }
 
 export async function refreshDrives(): Promise<void> {
+  const seq = ++drivesSeq;
   try {
     const [channels, activeId, pending, storage, breakdown] = await Promise.all([
       api.listChannels(),
@@ -411,6 +431,7 @@ export async function refreshDrives(): Promise<void> {
       api.getStorageUsed().catch(() => getState().storageUsed),
       api.getStorageBreakdown().catch(() => null),
     ]);
+    if (seq !== drivesSeq) return;
     const activeChannelId = normalizeActiveID(channels, Number(activeId) || 0);
     set({
       channels,
@@ -427,6 +448,7 @@ export async function refreshDrives(): Promise<void> {
       driveError: "",
     });
   } catch (err) {
+    if (seq !== drivesSeq) return;
     set({ driveError: errText(err) });
   }
 }
@@ -490,6 +512,7 @@ export async function loadDriveCandidates(): Promise<void> {
 }
 
 async function activateChangedDrive(tab: Tab = "home"): Promise<void> {
+  const seq = ++drivesSeq;
   clearSearch();
   const [channels, activeId, storage, breakdown] = await Promise.all([
     api.listChannels().catch(() => getState().channels),
@@ -497,6 +520,7 @@ async function activateChangedDrive(tab: Tab = "home"): Promise<void> {
     api.getStorageUsed().catch(() => getState().storageUsed),
     api.getStorageBreakdown().catch(() => null),
   ]);
+  if (seq !== drivesSeq) return;
   const activeChannelId = normalizeActiveID(channels, Number(activeId) || 0);
   set({
     channels,
@@ -775,7 +799,10 @@ export async function leaveSharedDriveAction(channelID: number, title: string): 
 
 // --- dashboard / folders ----------------------------------------------------
 
+let folderLoadSeq = 0;
+
 export async function loadFolder(parentId: string): Promise<void> {
+  const seq = ++folderLoadSeq;
   const channelID = getState().activeChannelId;
   if (channelID <= 0) {
     set({ entries: null, entriesLoading: false });
@@ -784,11 +811,23 @@ export async function loadFolder(parentId: string): Promise<void> {
   set({ entriesLoading: true });
   try {
     const entries = await api.getFolderContents(parentId);
-    // A drive switch while the request was in flight must not paint stale rows.
-    if (getState().activeChannelId !== channelID || currentParentId() !== parentId) return;
+    // A drive or folder switch while the request was in flight must not paint stale rows.
+    if (
+      seq !== folderLoadSeq ||
+      getState().activeChannelId !== channelID ||
+      currentParentId() !== parentId
+    ) {
+      return;
+    }
     set({ entries, entriesLoading: false });
   } catch (err) {
-    if (getState().activeChannelId !== channelID) return;
+    if (
+      seq !== folderLoadSeq ||
+      getState().activeChannelId !== channelID ||
+      currentParentId() !== parentId
+    ) {
+      return;
+    }
     set({ entriesLoading: false });
     toast.error("Could not open this folder", { description: errText(err) });
   }
@@ -975,7 +1014,6 @@ async function runDownload(params: {
   requestID: string;
   jobID?: string;
   file?: FileMetaData;
-  jobTotal?: number;
   run: () => Promise<{ result: OperationResult; saved_path: string; job_id: string }>;
 }): Promise<void> {
   const { channelID, name, requestID, jobID, file, run } = params;
@@ -1096,13 +1134,15 @@ export async function downloadFolderAction(folder: Folder): Promise<void> {
   try {
     const result = await api.downloadFolder(channelID, folder.id, requestID);
     if (!result.result.ok) throw new Error(opMessage(result.result));
-    const note = result.saved_path ? `Saved to ${result.saved_path}` : "Folder downloaded.";
+    // On Android the folder starts in the app sandbox; move it to public
+    // Downloads just like single-file downloads before reporting success.
+    const { savedPath, note } = await finishDownloadMove(result.saved_path, "", channelID);
     updateTransfer(recordID, {
       percent: 100,
       status: "done",
       finishedAt: Date.now(),
       message: note,
-      savedPath: result.saved_path || undefined,
+      savedPath: savedPath || undefined,
     });
     if (getState().prefs.notifyComplete) {
       toast.update(recordID, {
@@ -1110,8 +1150,8 @@ export async function downloadFolderAction(folder: Folder): Promise<void> {
         description: note,
         type: "success",
         duration: 8000,
-        action: result.saved_path
-          ? { label: "Share", onAction: () => void sharePath(result.saved_path) }
+        action: savedPath
+          ? { label: "Share", onAction: () => void sharePath(savedPath) }
           : undefined,
       });
     } else {
@@ -1478,7 +1518,6 @@ export async function resumeResumableDownloadAction(job: ResumableDownload): Pro
     requestID,
     jobID: job.job_id,
     file,
-    jobTotal: job.total_bytes,
     run: () => api.resumeDownload(channelID, job.job_id, requestID),
   });
 }
@@ -1542,14 +1581,17 @@ export function connectAppEvents(): () => void {
       });
     }),
     onRuntimeEvent("upload_progress", (id, percent) => {
+      const key = `upload-${String(id)}`;
+      if (!findTransfer(key)) return;
       const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
-      updateTransfer(`upload-${String(id)}`, { percent: value });
-      toast.update(`upload-${String(id)}`, {
+      updateTransfer(key, { percent: value });
+      toast.update(key, {
         description: `${value}%`,
       });
     }),
     onRuntimeEvent("upload_accepted", (id) => {
       const key = `upload-${String(id)}`;
+      if (!findTransfer(key)) return;
       updateTransfer(key, { percent: 100, message: "Saving to drive index…" });
       toast.update(key, { description: "Saving to drive index…" });
     }),

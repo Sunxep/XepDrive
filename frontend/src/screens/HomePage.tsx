@@ -17,6 +17,7 @@ import {
   Upload01Icon,
 } from "@hugeicons/core-free-icons";
 import { GlassButton } from "@/components/liquid-glass";
+import { toast } from "@/components/liquid-glass/glass-toast";
 import {
   GlassDialog,
   GlassDialogClose,
@@ -215,7 +216,14 @@ export default function HomePage() {
       const paths = Array.isArray(data?.paths)
         ? data.paths.filter((item): item is string => typeof item === "string")
         : [];
-      if (paths.length > 0 && getState().activeChannelId > 0) {
+      if (paths.length === 0) return;
+      const state = getState();
+      if (state.view !== "dashboard") return;
+      if (state.tab !== "home") {
+        toast.info("Switch to Home to upload files");
+        return;
+      }
+      if (state.activeChannelId > 0) {
         void uploadPathsAction(paths);
       }
     });

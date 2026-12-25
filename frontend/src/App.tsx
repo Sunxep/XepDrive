@@ -8,7 +8,7 @@ import {
   watchSystemTheme,
 } from "@/lib/preferences";
 import { appBack, connectAppEvents, initialize, setOnline } from "@/state/flow";
-import { useApp, type Tab } from "@/state/store";
+import { getState, useApp, type Tab } from "@/state/store";
 import AccountPage from "@/screens/AccountPage";
 import AuthScreens from "@/screens/AuthScreens";
 import DrivesPage from "@/screens/DrivesPage";
@@ -84,8 +84,8 @@ export default function App() {
 
   useEffect(() => {
     if (app.prefs.theme !== "system") return;
-    return watchSystemTheme(() => applyPreferencesToDocument(app.prefs));
-  }, [app.prefs]);
+    return watchSystemTheme(() => applyPreferencesToDocument(getState().prefs));
+  }, [app.prefs.theme]);
 
   return (
     <div className="app-shell h-full overflow-hidden">

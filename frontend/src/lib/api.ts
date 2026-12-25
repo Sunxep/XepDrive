@@ -182,7 +182,6 @@ export const api = {
   emptyTrash: (): Promise<OperationResult> => EmptyTrash(),
   previewFile: (msgID: number): Promise<PreviewResult> => PreviewFile(msgID),
   previewThumbnail: (msgID: number): Promise<PreviewResult> => PreviewThumbnail(msgID),
-  resolvePreviewError: (err: unknown) => Promise.reject(err),
 
   // Media previews
   openStream: (msgID: number): Promise<OpenResult> => OpenStream(msgID),

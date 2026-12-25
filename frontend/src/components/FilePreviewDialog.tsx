@@ -70,7 +70,7 @@ export default function FilePreviewDialog({ file, onOpenChange, onDownload }: Pr
       tokenRef.current = "";
       if (token) void api.closeMedia(token).catch(() => {});
     };
-  }, [file?.msg_id, restartKey]);
+  }, [file, restartKey]);
 
   useEffect(() => {
     if (!file) {
