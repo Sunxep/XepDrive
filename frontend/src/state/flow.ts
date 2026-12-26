@@ -9,6 +9,7 @@ import { interceptBack } from "@/lib/back";
 import { api, type LogoutMode } from "@/lib/api";
 import { onRuntimeEvent } from "@/lib/events";
 import { errText, formatBytes, opErrText } from "@/lib/format";
+import { normalizeSafeAreaInsets } from "@/lib/safe-area";
 import {
   applyPreferencesToDocument,
   savePreferences,
@@ -349,7 +350,7 @@ export async function openDashboard(error = ""): Promise<void> {
     storageUsed: Number(storage) || 0,
   });
   void api.me().then((user) => set({ selfUser: user })).catch(() => {});
-  void api.safeAreaInsets().then((insets) => set({ safeArea: insets })).catch(() => {});
+  void refreshSafeAreaInsets();
   void api
     .appVersion()
     .then((info) => set({ appVersion: info }))
@@ -496,6 +497,15 @@ export async function loadStorageBreakdown(): Promise<void> {
 function numberOr(value: unknown, fallback: number): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+export async function refreshSafeAreaInsets(): Promise<void> {
+  try {
+    const insets = await api.safeAreaInsets();
+    set({ safeArea: normalizeSafeAreaInsets(insets) });
+  } catch {
+    // Keep the last known insets; layout remains usable with zeros.
+  }
 }
 
 export async function loadDriveCandidates(): Promise<void> {

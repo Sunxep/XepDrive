@@ -173,6 +173,11 @@ export default function HomePage() {
   const [folderBusy, setFolderBusy] = useState(false);
   const [renameBusy, setRenameBusy] = useState(false);
 
+  useBackHandler(searchOpen, () => {
+    clearSearch();
+    setSearchOpen(false);
+    return true;
+  });
   useBackHandler(newFolderOpen, () => {
     setNewFolderOpen(false);
     return true;

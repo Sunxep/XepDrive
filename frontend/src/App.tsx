@@ -7,7 +7,7 @@ import {
   applyPreferencesToDocument,
   watchSystemTheme,
 } from "@/lib/preferences";
-import { appBack, connectAppEvents, initialize, setOnline } from "@/state/flow";
+import { appBack, connectAppEvents, initialize, refreshSafeAreaInsets, setOnline } from "@/state/flow";
 import { getState, useApp, type Tab } from "@/state/store";
 import AccountPage from "@/screens/AccountPage";
 import AuthScreens from "@/screens/AuthScreens";
@@ -68,12 +68,17 @@ export default function App() {
     window.__tdriveHandleBack = appBack;
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
+    const onResize = () => void refreshSafeAreaInsets();
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
     return () => {
       delete window.__tdriveHandleBack;
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
       disconnect();
     };
   }, []);
